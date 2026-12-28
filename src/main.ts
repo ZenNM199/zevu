@@ -18073,7 +18073,6 @@ function renderNow(): void {
   );
   const modalHtml = zvRegionHtml("modal", zvSigs.modal, () =>
     renderModal(snapshot!, provider));
-  const modalHtmlKey = modalHtml.replace("inline-modal animate-in", "inline-modal");
   const toastHtml = zvRegionHtml("toast", zvSigs.toast, () =>
     `${isMobile ? "" : renderDesktopControlFloatingBar()}${renderDesktopNoticeToast(snapshot!)}${renderDownloadToast()}`
       .replace(" zevu-toast-in", ""));
