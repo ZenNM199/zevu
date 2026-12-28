@@ -93,6 +93,7 @@ ok("teks Cina nol di edit baru", !/[\u4e00-\u9fff]/.test(main.slice(main.indexOf
 ok("mesin WireGuard libzevu_wg.so ada di source", statSync(new URL("../src-tauri/plugins/account-session/android/src/main/jniLibs/arm64-v8a/libzevu_wg.so", import.meta.url)).size > 5000000);
 ok("foto profil Room Chat: storage+editor+grid+header", main.includes("zevu-foto-room") && main.includes("data-zv-foto-grup") && main.includes("wx-group-foto") && main.includes("zv-room-foto"));
 ok("ketuk fast respon: drawer DOM toggle + feedback pointerdown", main.includes("drawer.hidden = !mobileGroupToolsOpen") && main.includes("zv-pressed") && !main.includes("mobileGroupToolsOpen = !mobileGroupToolsOpen;\n    zvUrgent"));
+ok("lampiran + buka tanpa stagger delay, tutup instan, animasi buka tetap", !css.includes("transition-delay:90ms") && css.includes(".zevu-fab-wrap:not(.open) .zevu-fab-item{transition:none}") && css.includes("zevu-menu-in"));
 console.log(`\nHASIL ${pass} dari ${pass + fail} lolos`);
 process.exit(fail ? 1 : 0);
 

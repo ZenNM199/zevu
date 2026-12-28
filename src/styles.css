@@ -12745,9 +12745,9 @@ button:active,.btn:active,.mini-btn:active,.ghost-icon-btn:active,
 .zevu-fab-item{opacity:0;transform:translate3d(0,10px,0) scale(.94);
   transition:opacity .22s var(--zevu-ease),transform .3s var(--zevu-spring),background-color .16s var(--zevu-ease)}
 .zevu-fab-wrap.open .zevu-fab-item{opacity:1;transform:translate3d(0,0,0) scale(1)}
-.zevu-fab-wrap.open .zevu-fab-item:nth-child(1){transition-delay:90ms}
-.zevu-fab-wrap.open .zevu-fab-item:nth-child(2){transition-delay:60ms}
-.zevu-fab-wrap.open .zevu-fab-item:nth-child(3){transition-delay:30ms}
+.zevu-fab-wrap.open .zevu-fab-item:nth-child(1){transition-delay:30ms}
+.zevu-fab-wrap.open .zevu-fab-item:nth-child(2){transition-delay:15ms}
+.zevu-fab-wrap.open .zevu-fab-item:nth-child(3){transition-delay:0ms}
 .zevu-fab-wrap.open .zevu-fab-item:nth-child(4){transition-delay:0ms}
 .zevu-fab-item:active{transform:scale(.96);transition-delay:0ms}
 /* Pencarian membulat penuh, fokus menyala halus mengikuti aksen */
@@ -15261,3 +15261,7 @@ html[data-theme="dark"] .zv-btn.ghost.danger{border-color:rgba(248,113,113,.5)}
 
 .zv-pressed{transform:scale(.975);filter:brightness(1.12)}
 .wx-mob-group-tools-drawer[hidden]{display:none!important}
+
+/* Buka tetap beranimasi mulus, tutup langsung hilang: transisi hanya saat open */
+.zevu-fab-wrap:not(.open) .zevu-fab-stack,.zevu-fab-wrap:not(.open) .zevu-fab-item{transition:none}
+.wx-mob-group-tools-drawer{animation:zevu-menu-in .26s var(--zevu-spring)}
