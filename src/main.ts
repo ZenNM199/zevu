@@ -10454,6 +10454,11 @@ async function setModal(
     // kelihatan tumpang tindih di atas kartu form.
     mobileQuickMenuOpen = false;
     zvCloseMsgMenu();
+    // Panel titik tiga melayang di atas modal: tutup seketika saat
+    // modal apa pun membuka, nol frame tumpang tindih.
+    mobileGroupToolsOpen = false;
+    const toolsDrawer = document.querySelector<HTMLElement>(".wx-mob-group-tools-drawer");
+    if (toolsDrawer) toolsDrawer.hidden = true;
   }
   if (prevKind === "cue-auth" && next.kind !== "cue-auth") {
     cueStageBusy = false;
@@ -10524,7 +10529,7 @@ async function setModal(
         input.select();
       }
     }, 440);
-  } else if (next.kind === "group-knowledge") {
+  } else if (next.kind === "group-knowledge" && !isMobilePlatform(snapshot?.platform)) {
     window.setTimeout(() => {
       if (modal.kind === "group-knowledge") {
         document.querySelector<HTMLTextAreaElement>("#modal-group-context-input")?.focus();
@@ -16020,6 +16025,7 @@ function formatComposerHintText(
    state lokal + patch DOM seketika frame yang sama, backend menyusul di
    latar, snapshot balasan yang isinya sama tidak membongkar layar. */
 let zvWorkflowOptimisticSig = "";
+let zvWorkflowSeq = 0;
 let zvWorkflowOptimisticUntil = 0;
 function zvWorkflowSig(g: GroupChatRecord): string {
   return [g.id, g.workflowMode ?? "parallel", g.maxRelayHops ?? 2,
@@ -16085,7 +16091,7 @@ function zvPatchWorkflowDom(group: GroupChatRecord): void {
   }
   zvBindWorkflowControls();
   bindZevuPickers();
-  zvPatchTargetHint(group);
+  zvPatchTargetChipsDom(group);
 }
 function zvPatchTargetHint(group: GroupChatRecord): void {
   const hint = document.querySelector<HTMLElement>("#group-target-hint");
@@ -16139,6 +16145,7 @@ function zvApplyWorkflowOptimistic(patch: Partial<GroupChatRecord>): void {
   const before = { workflowMode: group.workflowMode, maxRelayHops: group.maxRelayHops,
     commander: group.commander, crossMemberContext: group.crossMemberContext };
   Object.assign(group, patch);
+  const seq = ++zvWorkflowSeq;
   zvWorkflowOptimisticSig = zvWorkflowSig(group);
   zvWorkflowOptimisticUntil = Date.now() + 4000;
   zvPatchWorkflowDom(group);
@@ -16149,9 +16156,11 @@ function zvApplyWorkflowOptimistic(patch: Partial<GroupChatRecord>): void {
     commander: group.commander ?? null,
     crossMemberContext: group.crossMemberContext !== false,
   }).then((next) => {
+    if (seq !== zvWorkflowSeq) return; // ketukan terakhir yang menang
     snapshot = next;
     syncViewModeFromSnapshot(snapshot);
   }).catch((err) => {
+    if (seq !== zvWorkflowSeq) return;
     Object.assign(group, before);
     zvWorkflowOptimisticSig = "";
     if (snapshot) snapshot = { ...snapshot, notice: zvHumanError(err) };

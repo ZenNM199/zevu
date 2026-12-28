@@ -15318,3 +15318,7 @@ html[data-theme="dark"] .zv-btn.ghost.danger{border-color:rgba(248,113,113,.5)}
 .group-status-pill{display:inline-flex;align-items:center;min-height:18px;box-sizing:border-box}
 .group-msg-pending{min-height:20px}
 .group-chat-input::placeholder{opacity:.55}
+
+/* Menu + satu animasi wadah saja: item padat utuh frame pertama,
+   nol kotak bayangan kosong di tema terang/gelap. */
+.mobile-quick-menu>*{animation:none;opacity:1;transform:none}
