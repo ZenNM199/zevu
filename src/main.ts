@@ -15820,6 +15820,199 @@ function formatComposerHintText(
   return t("send_to_all_members_use_to_mention");
 }
 
+
+/* 1.0.60 QC HP Owner: chip Mode/Anggota Room Chat delay karena handler
+   lama menunggu backend lalu render penuh seluruh ruangan (19 anggota +
+   riwayat pesan panjang dibangun ulang tiap ketuk). Sekarang optimistis:
+   state lokal + patch DOM seketika frame yang sama, backend menyusul di
+   latar, snapshot balasan yang isinya sama tidak membongkar layar. */
+let zvWorkflowOptimisticSig = "";
+let zvWorkflowOptimisticUntil = 0;
+function zvWorkflowSig(g: GroupChatRecord): string {
+  return [g.id, g.workflowMode ?? "parallel", g.maxRelayHops ?? 2,
+    g.crossMemberContext !== false ? 1 : 0,
+    g.commander ? `${g.commander.providerId}::${g.commander.uuid}` : ""].join("|");
+}
+function zvHopsPanelHtml(mode: GroupWorkflowMode, hops: number, compact: boolean): string {
+  const btn = (n: number) =>
+    `<button class="workflow-hop-btn ${hops === n ? "active" : ""}" data-relay-hops="${n}" type="button">${mode === "commander" ? (n === 1 ? tHtml("n_1_rd") : n === 2 ? tHtml("n_2_rds") : tHtml("n_3_rds")) : (n === 1 ? tHtml("n_1_hop") : n === 2 ? tHtml("n_2_hops") : tHtml("n_3_hops"))}</button>`;
+  return `<div class="workflow-hops-group${compact ? " compact" : ""} zevu-menu-in">${compact ? "" : `<span class="workflow-label">${mode === "commander" ? tHtml("max_rounds") : tHtml("hop_limit")}</span>`}${btn(1)}${btn(2)}${btn(3)}</div>`;
+}
+function zvCommanderPickerHtml(state: ManagerSnapshot, group: GroupChatRecord): string {
+  if (!group.members.length) return "";
+  const metas = group.members.map((m) => ({ member: m, meta: resolveMemberMeta(state, m) }));
+  const counts = new Map<string, number>();
+  for (const { meta } of metas) {
+    const k = `${meta.providerShort}::${meta.alias}`;
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  const current = (group.commander && group.members.find((m) => sameAccountKey(m, group.commander!))) ?? group.members[0];
+  return zevuPickerHtml("group-commander-select", metas.map(({ member: m, meta }) => ({
+    value: `${m.providerId}::${m.uuid}`,
+    title: (counts.get(`${meta.providerShort}::${meta.alias}`) ?? 0) > 1 ? `${meta.alias} (${m.uuid.slice(0, 6)})` : meta.alias,
+    sub: `${meta.providerShort} · ${t("zv_commander_sub")}`,
+    icon: "letter" as const,
+    avatar: zvAvatarAman(meta.acc) ?? null,
+  })), `${current.providerId}::${current.uuid}`, { compact: true, label: t("select_group_commander") });
+}
+function zvPatchWorkflowDom(group: GroupChatRecord): void {
+  const mode = group.workflowMode ?? "parallel";
+  const hops = group.maxRelayHops ?? 2;
+  document.querySelectorAll<HTMLButtonElement>("[data-workflow-mode]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.workflowMode === mode);
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-toggle-cross-ctx]").forEach((b) => {
+    b.classList.toggle("active", group.crossMemberContext !== false);
+  });
+  const needPanel = mode === "a2a_relay" || mode === "commander";
+  document.querySelectorAll<HTMLElement>(".workflow-hops-group").forEach((p) => {
+    if (!needPanel) { p.remove(); return; }
+    const compact = p.classList.contains("compact");
+    const tmp = document.createElement("div");
+    tmp.innerHTML = zvHopsPanelHtml(mode, hops, compact);
+    const fresh = tmp.firstElementChild as HTMLElement;
+    fresh.classList.remove("zevu-menu-in");
+    p.replaceWith(fresh);
+  });
+  if (needPanel && !document.querySelector(".workflow-hops-group")) {
+    const bar = document.querySelector<HTMLElement>(".group-workflow-bar, .wx-composer-toolbar .wx-toolbar-left");
+    const modeGroup = bar?.querySelector<HTMLElement>(".workflow-mode-group");
+    if (bar && modeGroup) {
+      const compact = bar.classList.contains("wx-toolbar-left");
+      modeGroup.insertAdjacentHTML("afterend", zvHopsPanelHtml(mode, hops, compact));
+    }
+  }
+  const picker = document.querySelector<HTMLElement>("#group-commander-select")?.closest<HTMLElement>("[data-zv-picker]");
+  if (mode === "commander" && !picker && snapshot) {
+    const bar = document.querySelector<HTMLElement>(".group-workflow-bar, .wx-composer-toolbar .wx-toolbar-left");
+    const modeGroup = bar?.querySelector<HTMLElement>(".workflow-mode-group");
+    if (bar && modeGroup) modeGroup.insertAdjacentHTML("afterend", zvCommanderPickerHtml(snapshot, group));
+  } else if (mode !== "commander" && picker) {
+    picker.remove();
+  }
+  zvBindWorkflowControls();
+  bindZevuPickers();
+  zvPatchTargetHint(group);
+}
+function zvPatchTargetHint(group: GroupChatRecord): void {
+  const hint = document.querySelector<HTMLElement>("#group-target-hint");
+  if (!hint || !snapshot) return;
+  const members = group.members.map((m) => {
+    const meta = resolveMemberMeta(snapshot!, m);
+    return { key: m, alias: meta.alias, categoryId: resolveMemberCategory(snapshot!, m).id };
+  });
+  const auto = (groupAutoChannels[group.id] ?? []).map((id) => {
+    const cat = groupByMemberCategory(snapshot!, group.members.map((m) => ({ key: m })))
+      .find((c) => c.id === id);
+    return cat ? { id: cat.id, label: cat.label } : null;
+  }).filter((x): x is { id: string; label: string } => Boolean(x));
+  hint.textContent = formatComposerHintText(groupDrafts[group.id] ?? "",
+    groupTargets[group.id] ?? [], members, group.workflowMode ?? "parallel",
+    group.maxRelayHops ?? 2, auto);
+}
+function zvPatchTargetChipsDom(group: GroupChatRecord): void {
+  const selected = groupTargets[group.id] ?? [];
+  const auto = groupAutoChannels[group.id] ?? [];
+  const mode = group.workflowMode ?? "parallel";
+  document.querySelectorAll<HTMLButtonElement>("[data-group-target-provider]").forEach((b) => {
+    const idx = selected.findIndex((k) => k.providerId === b.dataset.groupTargetProvider && k.uuid === b.dataset.groupTargetUuid);
+    b.classList.toggle("active", idx >= 0);
+    const alias = (b.textContent ?? "").replace(/^\d+·/, "");
+    b.textContent = mode === "review" && idx >= 0 ? `${idx + 1}·${alias}` : alias;
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-group-target="all"]').forEach((b) => {
+    b.classList.toggle("active", selected.length === 0 && auto.length === 0);
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-group-target-auto]").forEach((b) => {
+    b.classList.toggle("active", auto.includes(b.dataset.groupTargetAuto ?? ""));
+  });
+  if (snapshot) {
+    const cats = groupByMemberCategory(snapshot, group.members
+      .filter((m) => !resolveMemberMeta(snapshot!, m).loggedOut)
+      .map((m) => ({ key: m })));
+    document.querySelectorAll<HTMLButtonElement>("[data-group-target-cat]").forEach((b) => {
+      const cat = cats.find((c) => c.id === b.dataset.groupTargetCat);
+      const all = Boolean(cat && cat.items.length > 0 &&
+        cat.items.every((m) => selected.some((k) => sameAccountKey(k, m.key))));
+      b.classList.toggle("active", all || auto.includes(b.dataset.groupTargetCat ?? ""));
+    });
+  }
+  zvPatchTargetHint(group);
+}
+function zvApplyWorkflowOptimistic(patch: Partial<GroupChatRecord>): void {
+  if (!snapshot?.activeGroupId) return;
+  const group = snapshot.groupChats.find((g) => g.id === snapshot!.activeGroupId);
+  if (!group) return;
+  const before = { workflowMode: group.workflowMode, maxRelayHops: group.maxRelayHops,
+    commander: group.commander, crossMemberContext: group.crossMemberContext };
+  Object.assign(group, patch);
+  zvWorkflowOptimisticSig = zvWorkflowSig(group);
+  zvWorkflowOptimisticUntil = Date.now() + 4000;
+  zvPatchWorkflowDom(group);
+  void invoke<ManagerSnapshot>("update_group_workflow", {
+    groupId: group.id,
+    workflowMode: group.workflowMode ?? "parallel",
+    maxRelayHops: group.maxRelayHops ?? 2,
+    commander: group.commander ?? null,
+    crossMemberContext: group.crossMemberContext !== false,
+  }).then((next) => {
+    snapshot = next;
+    syncViewModeFromSnapshot(snapshot);
+  }).catch((err) => {
+    Object.assign(group, before);
+    zvWorkflowOptimisticSig = "";
+    if (snapshot) snapshot = { ...snapshot, notice: zvHumanError(err) };
+    render();
+  });
+}
+function zvBindWorkflowControls(): void {
+  document.querySelectorAll<HTMLButtonElement>("[data-workflow-mode]").forEach((btn) => {
+    if (btn.dataset.zvWfBound) return;
+    btn.dataset.zvWfBound = "1";
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "none" || !snapshot?.activeGroupId) return;
+      const mode = btn.dataset.workflowMode as GroupWorkflowMode | undefined;
+      const group = snapshot.groupChats.find((g) => g.id === snapshot!.activeGroupId);
+      if (!mode || !group || (group.workflowMode ?? "parallel") === mode) return;
+      zvApplyWorkflowOptimistic({ workflowMode: mode });
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-relay-hops]").forEach((btn) => {
+    if (btn.dataset.zvWfBound) return;
+    btn.dataset.zvWfBound = "1";
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "none" || !snapshot?.activeGroupId) return;
+      const hops = Number(btn.dataset.relayHops ?? "2");
+      const group = snapshot.groupChats.find((g) => g.id === snapshot!.activeGroupId);
+      if (!group || !Number.isFinite(hops) || (group.maxRelayHops ?? 2) === hops) return;
+      zvApplyWorkflowOptimistic({ maxRelayHops: hops });
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-toggle-cross-ctx]").forEach((btn) => {
+    if (btn.dataset.zvWfBound) return;
+    btn.dataset.zvWfBound = "1";
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "none" || !snapshot?.activeGroupId) return;
+      const group = snapshot.groupChats.find((g) => g.id === snapshot!.activeGroupId);
+      if (!group) return;
+      zvApplyWorkflowOptimistic({ crossMemberContext: group.crossMemberContext === false });
+    });
+  });
+  const commanderInput = document.querySelector<HTMLInputElement>("#group-commander-select");
+  if (commanderInput && !commanderInput.dataset.zvWfBound) {
+    commanderInput.dataset.zvWfBound = "1";
+    commanderInput.addEventListener("change", () => {
+      if (modal.kind !== "none" || !snapshot?.activeGroupId) return;
+      const raw = commanderInput.value;
+      const sep = raw.indexOf("::");
+      if (sep <= 0) return;
+      zvApplyWorkflowOptimistic({
+        commander: { providerId: raw.slice(0, sep) as ProviderId, uuid: raw.slice(sep + 2) },
+      });
+    });
+  }
+}
+
 function getLatestRoundCompletedReplies(
   state: ManagerSnapshot,
   group: GroupChatRecord
@@ -18715,68 +18908,7 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
-  document.querySelectorAll<HTMLButtonElement>("[data-workflow-mode]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      if (modal.kind !== "none" || !state.activeGroupId) return;
-      const mode = btn.dataset.workflowMode as GroupWorkflowMode | undefined;
-      const activeGroup = state.groupChats.find((g) => g.id === state.activeGroupId);
-      if (!mode || !activeGroup || (activeGroup.workflowMode ?? "parallel") === mode) return;
-      await callCommand("update_group_workflow", {
-        groupId: activeGroup.id,
-        workflowMode: mode,
-        maxRelayHops: activeGroup.maxRelayHops ?? 2,
-        commander: activeGroup.commander ?? null,
-      });
-    });
-  });
-
-  document.querySelector<HTMLInputElement>("#group-commander-select")?.addEventListener("change", async (ev) => {
-    if (modal.kind !== "none" || !state.activeGroupId) return;
-    const raw = (ev.currentTarget as HTMLInputElement).value;
-    const sep = raw.indexOf("::");
-    if (sep <= 0) return;
-    const activeGroup = state.groupChats.find((g) => g.id === state.activeGroupId);
-    if (!activeGroup) return;
-    await callCommand("update_group_workflow", {
-      groupId: activeGroup.id,
-      workflowMode: activeGroup.workflowMode ?? "commander",
-      maxRelayHops: activeGroup.maxRelayHops ?? 2,
-      commander: { providerId: raw.slice(0, sep) as ProviderId, uuid: raw.slice(sep + 2) },
-    });
-  });
-
-  document.querySelectorAll<HTMLButtonElement>("[data-relay-hops]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      if (modal.kind !== "none" || !state.activeGroupId) return;
-      const hops = Number(btn.dataset.relayHops ?? "2");
-      const activeGroup = state.groupChats.find((g) => g.id === state.activeGroupId);
-      if (!activeGroup || !Number.isFinite(hops) || (activeGroup.maxRelayHops ?? 2) === hops) {
-        return;
-      }
-      await callCommand("update_group_workflow", {
-        groupId: activeGroup.id,
-        workflowMode: activeGroup.workflowMode ?? "a2a_relay",
-        maxRelayHops: hops,
-        commander: activeGroup.commander ?? null,
-      });
-    });
-  });
-
-  document.querySelectorAll<HTMLButtonElement>("[data-toggle-cross-ctx]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      if (modal.kind !== "none" || !state.activeGroupId) return;
-      const activeGroup = state.groupChats.find((g) => g.id === state.activeGroupId);
-      if (!activeGroup) return;
-      const current = activeGroup.crossMemberContext !== false;
-      await callCommand("update_group_workflow", {
-        groupId: activeGroup.id,
-        workflowMode: activeGroup.workflowMode ?? "parallel",
-        maxRelayHops: activeGroup.maxRelayHops ?? 2,
-        commander: activeGroup.commander ?? null,
-        crossMemberContext: !current,
-      });
-    });
-  });
+  zvBindWorkflowControls();
 
   document.querySelectorAll<HTMLElement>("[data-jump-provider]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -18809,7 +18941,8 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (!state.activeGroupId) return;
     groupTargets[state.activeGroupId] = [];
     groupAutoChannels[state.activeGroupId] = [];
-    rerenderPreservingScroll();
+    const gAll = state.groupChats.find((g) => g.id === state.activeGroupId);
+    if (gAll) zvPatchTargetChipsDom(gAll);
   });
 
   document.querySelectorAll<HTMLElement>("[data-group-target-auto]").forEach((btn) => {
@@ -18829,7 +18962,7 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
         );
       }
       groupAutoChannels[gid] = currentAuto;
-      rerenderPreservingScroll();
+      const gPatch = state.groupChats.find((g) => g.id === gid); if (gPatch) zvPatchTargetChipsDom(gPatch);
     });
   });
 
@@ -18862,7 +18995,7 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
         groupTargets[gid] = current;
         groupAutoChannels[gid] = (groupAutoChannels[gid] ?? []).filter((c) => c !== catId);
       }
-      rerenderPreservingScroll();
+      const gPatch = state.groupChats.find((g) => g.id === gid); if (gPatch) zvPatchTargetChipsDom(gPatch);
     });
   });
 
@@ -18882,7 +19015,7 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
         groupAutoChannels[gid] = (groupAutoChannels[gid] ?? []).filter((c) => c !== catId);
       }
       groupTargets[gid] = current;
-      rerenderPreservingScroll();
+      const gPatch = state.groupChats.find((g) => g.id === gid); if (gPatch) zvPatchTargetChipsDom(gPatch);
     });
   });
 
@@ -25744,6 +25877,20 @@ async function bootstrap(): Promise<void> {
         bindChatMessageScrollTracking();
         restoreScrollPosition();
         pendingFullRenderAfterBlur = true;
+        return;
+      }
+    }
+    if (zvWorkflowOptimisticSig && Date.now() < zvWorkflowOptimisticUntil &&
+        modal.kind === "none" && prevSnapshot && nextSnapshot.activeGroupId &&
+        prevSnapshot.activeGroupId === nextSnapshot.activeGroupId) {
+      const prevG = prevSnapshot.groupChats.find((g) => g.id === nextSnapshot.activeGroupId);
+      const nextG = nextSnapshot.groupChats.find((g) => g.id === nextSnapshot.activeGroupId);
+      if (prevG && nextG && zvWorkflowSig(nextG) === zvWorkflowOptimisticSig &&
+          prevG.messages.length === nextG.messages.length &&
+          prevSnapshot.accounts.length === nextSnapshot.accounts.length &&
+          (prevSnapshot.notice ?? "") === (nextSnapshot.notice ?? "")) {
+        snapshot = nextSnapshot;
+        syncViewModeFromSnapshot(snapshot);
         return;
       }
     }

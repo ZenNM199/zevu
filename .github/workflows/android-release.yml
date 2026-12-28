@@ -160,7 +160,7 @@ jobs:
           cat > notes.md <<EOF
           ## Zevu $VERSION
 
-          Perbaikan regresi 1.0.58: mesin WireGuard yang hilang dari APK dikembalikan, WireGuard bisa konek lagi seperti 1.0.57. Isi perbaikan QC 28 Desember 2026 tetap:
+          Perbaikan fast respon Room Chat: chip Mode Koreksi/Estafet/Komandan dan chip anggota sekarang berubah seketika saat diketuk tanpa menunggu dan tanpa membangun ulang daftar pesan. Panel menu titik tiga melayang di atas chat, chat di belakangnya tidak bergeser lagi. Mesin WireGuard tetap ada dan terverifikasi di APK. Isi perbaikan QC 28 Desember 2026 tetap:
 
           - Splash: animasi awal tidak macet lagi sebelum logo Z muncul.
           - Mention Room Chat: nama tampil bersih satu kali, tidak dobel dan tanpa label teknis.

@@ -15265,3 +15265,10 @@ html[data-theme="dark"] .zv-btn.ghost.danger{border-color:rgba(248,113,113,.5)}
 /* Buka tetap beranimasi mulus, tutup langsung hilang: transisi hanya saat open */
 .zevu-fab-wrap:not(.open) .zevu-fab-stack,.zevu-fab-wrap:not(.open) .zevu-fab-item{transition:none}
 .wx-mob-group-tools-drawer{animation:zevu-menu-in .26s var(--zevu-spring)}
+
+
+/* 1.0.60 QC HP Owner: panel titik tiga Room Chat melayang di atas chat,
+   nol layout shift. Dulu drawer di dalam aliran header, chat belakang
+   ikut bergeser naik/turun saat menu timbul dan hilang. */
+.wx-mobile .wx-mob-group-header{position:relative;z-index:40}
+.wx-mobile .wx-mob-group-tools-drawer{position:absolute;top:calc(100% + 8px);left:10px;right:10px;z-index:41;background:var(--wx-mob-bar);border:1px solid var(--wx-mob-divider);border-radius:16px;padding:12px;box-shadow:0 18px 44px rgba(0,0,0,.28);max-height:min(62dvh,520px);overflow-y:auto;overscroll-behavior:contain;transform-origin:top right}

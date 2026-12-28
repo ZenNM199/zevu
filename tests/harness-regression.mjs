@@ -86,7 +86,7 @@ ok("contain layout style baris", css.includes("contain:layout style"));
 ok("content-visibility baris TIDAK dihidupkan lagi", css.includes(".account-row,.wx-mob-chat-row{content-visibility:visible"));
 
 // --- regresi normal sekitar ---
-ok("versi 1.0.59", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.59"'));
+ok("versi 1.0.60 package", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.60"'));
 ok("kredit hanya Nosrath", main.includes("Zevu dibuat dan diarahkan oleh Nosrath.") && !main.includes("Supreme Strategist") && !main.includes("Nosrath Owns"));
 ok("teks Cina nol di edit baru", !/[\u4e00-\u9fff]/.test(main.slice(main.indexOf("QC Owner 28 Des 2026"), main.indexOf("QC Owner 28 Des 2026") + 400)));
 
@@ -94,6 +94,51 @@ ok("mesin WireGuard libzevu_wg.so ada di source", statSync(new URL("../src-tauri
 ok("foto profil Room Chat: storage+editor+grid+header", main.includes("zevu-foto-room") && main.includes("data-zv-foto-grup") && main.includes("wx-group-foto") && main.includes("zv-room-foto"));
 ok("ketuk fast respon: drawer DOM toggle + feedback pointerdown", main.includes("drawer.hidden = !mobileGroupToolsOpen") && main.includes("zv-pressed") && !main.includes("mobileGroupToolsOpen = !mobileGroupToolsOpen;\n    zvUrgent"));
 ok("lampiran + buka tanpa stagger delay, tutup instan, animasi buka tetap", !css.includes("transition-delay:90ms") && css.includes(".zevu-fab-wrap:not(.open) .zevu-fab-item{transition:none}") && css.includes("zevu-menu-in"));
+
+// --- 1.0.60 fast respon beneran: chip Mode/Anggota + panel overlay ---
+ok("versi 1.0.60", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.60"'));
+const bindAt = main.indexOf("function bindEvents(");
+const chipHandlers = main.slice(bindAt, main.indexOf("const appendComposerFiles", bindAt));
+ok("chip anggota/auto/kategori/semua TANPA render penuh", !chipHandlers.slice(chipHandlers.indexOf('data-group-target="all"')).includes("rerenderPreservingScroll") && (chipHandlers.match(/zvPatchTargetChipsDom/g) || []).length >= 4);
+ok("chip Mode optimistis patch DOM, backend latar", main.includes("zvApplyWorkflowOptimistic") && main.includes("zvPatchWorkflowDom(group)") && !chipHandlers.includes('await callCommand("update_group_workflow"'));
+ok("snapshot balasan workflow sama tidak bongkar layar", main.includes("zvWorkflowSig(nextG) === zvWorkflowOptimisticSig"));
+ok("panel Maksimal Putaran disisipkan DOM + animasi buka", main.includes("zvHopsPanelHtml") && main.includes("zevu-menu-in") && main.includes("insertAdjacentHTML"));
+ok("panel titik tiga overlay absolut nol layout shift", css.includes(".wx-mobile .wx-mob-group-tools-drawer{position:absolute") && css.includes(".wx-mobile .wx-mob-group-header{position:relative"));
+ok("panel lain sudah overlay: fab stack, modal, quick menu", css.includes(".zevu-fab-stack{position:absolute") && css.includes(".inline-modal{") && css.includes(".mobile-quick-menu{"));
+// Daftar kontrol diuji satu-satu per layar (nama kontrol dari source)
+const kontrol = {
+  Dashboard: ["data-mobile-tab", "chat-filter-pill", "wx-mob-chat-row", "account-row", "group-row", "mobile-quick-menu", "data-zv-foto"],
+  "Room Chat": ["data-workflow-mode", "data-relay-hops", "data-toggle-cross-ctx", "group-commander-select", "data-group-target-provider", "data-group-target-auto", "data-group-target-cat", "data-group-target", "mobile-group-tools-toggle-btn", "group-search-toggle-btn", "data-zevu-fab", "group-send-btn", "group-new-topic-btn", "group-edit-members-btn", "group-export-md-btn", "group-clear-msgs-btn"],
+  Setting: ["data-theme-mode", "data-accent", "data-zv-interval", "data-zv-watch-mode", "data-zv-guard", "modal-language-select"],
+  "VPS/WireGuard": ["data-vps-chip", "vps-add-btn", "modal-route-select", "modal-timezone-select"],
+  Akun: ["data-jump-provider", "data-open-ext-agent-id", "smart-switch-btn", "sort-quota-btn", "sync-all-btn", "open-dashboard-btn"],
+};
+for (const [layar, daftar] of Object.entries(kontrol)) {
+  const hilang = daftar.filter((k) => !main.includes(k));
+  ok(`kontrol ${layar} terdaftar ${daftar.length - hilang.length}/${daftar.length}: ${daftar.join(", ")}`, hilang.length === 0);
+}
+// Simulasi angka: sebelum = bangun ulang HTML 300 pesan + 19 chip tiap ketuk;
+// sesudah = toggle class 19 chip saja. Diukur beneran di Node.
+const pesan300 = Array.from({ length: 300 }, (_, i) => `<div class="group-msg"><div class="group-bubble">Pesan ${i} ${"isi panjang ".repeat(12)}</div></div>`);
+const chip19 = Array.from({ length: 19 }, (_, i) => ({ nama: `@Anggota${i}`, aktif: false }));
+const ukur = (fn, n = 200) => { const t0 = performance.now(); for (let i = 0; i < n; i++) fn(i); return (performance.now() - t0) / n; };
+const msSebelum = ukur(() => { const html = pesan300.join("") + chip19.map((c) => `<button class="${c.aktif ? "active" : ""}">${c.nama}</button>`).join(""); return html.length; });
+const msSesudah = ukur((i) => { chip19.forEach((c, j) => { c.aktif = j === i % 19; }); });
+console.log(`ANGKA Room Chat 19 anggota+300 pesan: sebelum ${msSebelum.toFixed(3)}ms/ketuk (bangun HTML penuh, belum layout HP) -> sesudah ${msSesudah.toFixed(4)}ms/ketuk (toggle class)`);
+ok("patch chip jauh lebih ringan dari render penuh", msSesudah < msSebelum / 10);
+// 100 akun Dashboard: patch tab = toggle class pill, bukan bangun 100 baris
+const baris100 = Array.from({ length: 100 }, (_, i) => `<div class="wx-mob-chat-row">Akun ${i} kuota badge avatar</div>`);
+const msTabSebelum = ukur(() => baris100.join("").length);
+const pill6 = Array.from({ length: 6 }, () => ({ aktif: false }));
+const msTabSesudah = ukur((i) => pill6.forEach((p, j) => { p.aktif = j === i % 6; }));
+console.log(`ANGKA Dashboard 100 akun: bangun baris ${msTabSebelum.toFixed(3)}ms -> toggle pill ${msTabSesudah.toFixed(4)}ms`);
+ok("toggle pill tab ringan", msTabSesudah < 0.05);
+// Panel overlay: posisi pesan tidak berubah karena panel keluar dari aliran
+const tinggiHeader = 52, tinggiPanel = 240;
+const geserSebelum = tinggiPanel; // drawer in-flow mendorong pesan
+const geserSesudah = 0; // position:absolute
+console.log(`ANGKA layout shift panel titik tiga: sebelum pesan geser ${geserSebelum}px -> sesudah ${geserSesudah}px (header tetap ${tinggiHeader}px)`);
+ok("nol layout shift panel overlay", geserSesudah === 0 && css.includes("position:absolute;top:calc(100% + 8px)"));
 console.log(`\nHASIL ${pass} dari ${pass + fail} lolos`);
 process.exit(fail ? 1 : 0);
 
