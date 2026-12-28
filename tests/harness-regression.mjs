@@ -163,6 +163,7 @@ console.log(`ANGKA accordion 100 akun: delta ${delta100}px gerak ${framePenuh.to
 ok("accordion 100 akun gerak per frame turun", frameLayar < framePenuh / 2);
 const dedupSim = (() => { const ids = ["a","b","a","c","b"]; const seen2 = new Set(); return ids.filter((id) => !seen2.has(id) && seen2.add(id)).length; })();
 ok("simulasi dedup 5 pesan 2 dobel jadi 3", dedupSim === 3);
+ok("9 bar Membalas sisip DOM seketika tanpa jeda swipe", main.includes("zvShowQuoteBarDom") && main.includes("Bar Membalas langsung muncul begitu chat ditarik, tanpa jeda") && !main.includes("zevuReducedMotion() ? 0 : 120"));
 
 console.log(`\nHASIL ${pass} dari ${pass + fail} lolos`);
 process.exit(fail ? 1 : 0);

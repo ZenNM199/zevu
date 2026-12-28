@@ -6518,19 +6518,75 @@ function zvMsgOf(el: HTMLElement) {
   }
   return null;
 }
+/* Bar Membalas disisipkan langsung ke kotak komentar frame yang sama
+   begitu chat ditarik/dipilih Balas: nol render ruangan, nol jeda,
+   keyboard naik mulus dari fokus di tugas yang sama. */
+function zvShowQuoteBarDom(
+  inputId: string,
+  clearId: string,
+  sender: string,
+  snippet: string,
+  onClear: () => void
+): boolean {
+  const input = document.querySelector<HTMLTextAreaElement>(inputId);
+  const box = input?.closest<HTMLElement>(".composer-input-box");
+  if (!input || !box) return false;
+  box.querySelector(".group-quote-bar")?.remove();
+  const tmp = document.createElement("div");
+  tmp.innerHTML = `<div class="group-quote-bar zevu-menu-in">
+      <span class="group-quote-bar-text">${zvL("Membalas", "Replying to")} <strong>${escapeHtml(sender)}</strong> — ${escapeHtml(snippet)}</span>
+      <button id="${clearId}" class="group-quote-clear" type="button" aria-label="${tHtml("cancel_quote")}">×</button>
+    </div>`;
+  const bar = tmp.firstElementChild as HTMLElement;
+  box.insertBefore(bar, input);
+  bar.querySelector(`#${clearId}`)?.addEventListener("click", () => {
+    onClear();
+    bar.remove();
+    input.focus();
+  });
+  input.focus();
+  return true;
+}
 function zvStartReply(gid: string, mid: string): void {
   groupReplyToMsgId[gid] = mid;
-  rerenderPreservingScroll();
-  /* Kutipan padat seketika: fade lama membuat kolom melar kosong
-     dulu (frame 5,016 dtk video 60), lalu teksnya menyusul. */
-  document.querySelector<HTMLTextAreaElement>("#group-chat-input")?.focus();
+  const g = snapshot?.groupChats.find((x) => x.id === gid);
+  const m = g?.messages.find((x) => x.id === mid);
+  const shown = m && snapshot
+    ? zvShowQuoteBarDom(
+        "#group-chat-input",
+        "group-quote-clear-btn",
+        m.role === "user" ? t("me") : resolveGroupMessageSenderName(snapshot, m),
+        zvBersihBalasan(m.content).replace(/\s+/g, " ").trim().slice(0, 120),
+        () => { groupReplyToMsgId[gid] = null; }
+      )
+    : false;
+  if (!shown) {
+    zvUrgent(() => rerenderPreservingScroll());
+    document.querySelector<HTMLTextAreaElement>("#group-chat-input")?.focus();
+  }
 }
 function zvStartReplyDirect(key: string, mid: string): void {
   directReplyToMsgId[key] = mid;
-  rerenderPreservingScroll();
-  /* Kutipan padat seketika: fade lama membuat kolom melar kosong
-     dulu (frame 5,016 dtk video 60), lalu teksnya menyusul. */
-  document.querySelector<HTMLTextAreaElement>("#cue-direct-input")?.focus();
+  let shown = false;
+  for (const c of snapshot?.cueDirectChats ?? []) {
+    const m = c.messages.find((x) => x.id === mid);
+    if (!m) continue;
+    const acc = snapshot?.accounts.find(
+      (a) => a.providerId === c.providerId && a.uuid === c.accountUuid
+    );
+    shown = zvShowQuoteBarDom(
+      "#cue-direct-input",
+      "direct-quote-clear-btn",
+      m.role === "user" ? t("me") : (acc?.alias ?? m.senderName ?? ""),
+      zvBersihBalasan(m.content).replace(/\s+/g, " ").trim().slice(0, 72),
+      () => { directReplyToMsgId[key] = null; }
+    );
+    break;
+  }
+  if (!shown) {
+    zvUrgent(() => rerenderPreservingScroll());
+    document.querySelector<HTMLTextAreaElement>("#cue-direct-input")?.focus();
+  }
 }
 function zvCloseMsgMenu(): void {
   document.querySelector<HTMLElement>(".zv-msg-menu")?.remove();
@@ -6845,9 +6901,11 @@ function zvOpenMsgMenu(el: HTMLElement, x: number, y: number): void {
     if (!st) return;
     if (st.mode === "swipe" && st.armed) {
       const hit = zvMsgOf(st.el); cleanup(true);
-      if (hit) window.setTimeout(() => hit.direct
-        ? zvStartReplyDirect(hit.directKey, hit.m.id)
-        : zvStartReply(hit.gid, hit.m.id), zevuReducedMotion() ? 0 : 120);
+      // Bar Membalas langsung muncul begitu chat ditarik, tanpa jeda.
+      if (hit) {
+        if (hit.direct) zvStartReplyDirect(hit.directKey, hit.m.id);
+        else zvStartReply(hit.gid, hit.m.id);
+      }
     } else cleanup(true);
   };
   document.addEventListener("pointerup", end, { passive: true });

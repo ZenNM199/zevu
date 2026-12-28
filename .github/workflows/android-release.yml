@@ -170,6 +170,7 @@ jobs:
           - Tombol tambah di Dashboard langsung respon, menunya mulus di tema terang dan gelap.
           - Kirim pesan Room Chat langsung tampil seperti aplikasi chat lain, tanpa macet.
           - Pesan tidak dobel lagi, chat tidak lompat saat anggota antre dan berpikir, kolom pesan bersih.
+          - Geser chat buat balas: bar Membalas langsung muncul, keyboard naik mulus.
           - WireGuard, SOCKS5, HTTP, SSH, VPS, dan Cek IP tetap jalan seperti sebelumnya.
           - Foto profil Room Chat, tab Semua, geser urutan akun, dan splash tetap seperti versi sebelumnya.
 
