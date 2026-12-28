@@ -137,6 +137,12 @@ jobs:
           unzip -l "$APK" | tee apk-list.txt
           grep -q "lib/arm64-v8a/libzevu_wg.so" apk-list.txt
           grep -q "lib/arm64-v8a/libmulti_agent_account_manager_lib.so" apk-list.txt
+          mkdir -p apk-dex && unzip -o -q "$APK" 'classes*.dex' -d apk-dex
+          for cls in WgNative WgRoute ProxyRoute ZvRoute VpsTunnel VpsProfileManager RouteLockLogic WebViewRouteGate IpCheck TimezoneProbe AccountSessionPlugin; do
+            grep -aq "Lcom/ldjx/accountmanager/$cls;" apk-dex/classes*.dex || { echo "HILANG class jalur: $cls"; exit 1; }
+          done
+          grep -aq "Lcom/jcraft/jsch/JSch;" apk-dex/classes*.dex || { echo "HILANG mesin SSH jsch"; exit 1; }
+          echo "Semua mesin jalur koneksi ada: WireGuard .so, SOCKS5/HTTP ProxyRoute, SSH jsch+VpsTunnel, VPS, fail-closed RouteLock, Cek IP/Zona"
           ls -la "$APK"
           sha256sum "$APK"
 
