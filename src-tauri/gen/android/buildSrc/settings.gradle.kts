@@ -1,6 +1,5 @@
 pluginManagement {
     repositories {
-        maven { url = uri("file:///home/hatch/workspace/maven-mirror") }
         gradlePluginPortal()
         google()
         mavenCentral()
@@ -8,7 +7,6 @@ pluginManagement {
 }
 dependencyResolutionManagement {
     repositories {
-        maven { url = uri("file:///home/hatch/workspace/maven-mirror") }
         google()
         mavenCentral()
     }

@@ -1,6 +1,5 @@
 buildscript {
     repositories {
-        maven { url = uri("file:///home/hatch/workspace/maven-mirror") }
         google()
         mavenCentral()
     }
@@ -15,7 +14,6 @@ allprojects {
         exclude(group = "androidx.lifecycle", module = "lifecycle-runtime-ktx")
     }
     repositories {
-        maven { url = uri("file:///home/hatch/workspace/maven-mirror") }
         google()
         mavenCentral()
     }

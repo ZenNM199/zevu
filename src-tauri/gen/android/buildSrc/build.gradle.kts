@@ -12,7 +12,6 @@ gradlePlugin {
 }
 
 repositories {
-    maven { url = uri("file:///home/hatch/workspace/maven-mirror") }
     google()
     mavenCentral()
 }
