@@ -86,7 +86,7 @@ ok("contain layout style baris", css.includes("contain:layout style"));
 ok("content-visibility baris TIDAK dihidupkan lagi", css.includes(".account-row,.wx-mob-chat-row{content-visibility:visible"));
 
 // --- regresi normal sekitar ---
-ok("versi 1.0.63 package", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.63"'));
+ok("versi 1.0.64 package", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.64"'));
 ok("kredit hanya Nosrath tanpa diarahkan", main.includes("Zevu dibuat oleh Nosrath.") && !main.includes("dibuat dan diarahkan") && !main.includes("Supreme Strategist") && !main.includes("Nosrath Owns"));
 ok("teks Cina nol di edit baru", !/[\u4e00-\u9fff]/.test(main.slice(main.indexOf("QC Owner 28 Des 2026"), main.indexOf("QC Owner 28 Des 2026") + 400)));
 
@@ -96,7 +96,7 @@ ok("ketuk fast respon: drawer DOM toggle + feedback pointerdown", main.includes(
 ok("lampiran + buka tanpa stagger delay, tutup instan, animasi buka tetap", !css.includes("transition-delay:90ms") && css.includes(".zevu-fab-wrap:not(.open) .zevu-fab-item{transition:none}") && css.includes("zevu-menu-in"));
 
 // --- 1.0.63 fast respon beneran: chip Mode/Anggota + panel overlay ---
-ok("versi 1.0.63", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.63"'));
+ok("versi 1.0.64", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.64"'));
 const bindAt = main.indexOf("function bindEvents(");
 const chipHandlers = main.slice(bindAt, main.indexOf("const appendComposerFiles", bindAt));
 ok("chip anggota/auto/kategori/semua TANPA render penuh", !chipHandlers.slice(chipHandlers.indexOf('data-group-target="all"')).includes("rerenderPreservingScroll") && (chipHandlers.match(/zvPatchTargetChipsDom/g) || []).length >= 4);
