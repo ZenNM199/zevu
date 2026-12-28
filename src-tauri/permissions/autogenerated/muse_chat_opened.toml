@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-muse-chat-opened"
+description = "Enables the muse_chat_opened command without any pre-configured scope."
+commands.allow = ["muse_chat_opened"]
+
+[[permission]]
+identifier = "deny-muse-chat-opened"
+description = "Denies the muse_chat_opened command without any pre-configured scope."
+commands.deny = ["muse_chat_opened"]

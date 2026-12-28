@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="id-ID">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f4f5" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#09090b" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <link rel="stylesheet" href="/splash.css" />
+    <link rel="preload" href="/splash/front.png" as="image" /><link rel="preload" href="/splash/back.png" as="image" /><link rel="preload" href="/splash/lime.png" as="image" />
+    <link rel="icon" type="image/svg+xml" href="/logos/app-logo.svg" />
+    <link rel="preload" href="/fonts/pjs_regular.ttf" as="font" type="font/ttf" crossorigin />
+    <link rel="preload" href="/fonts/pjs_semibold.ttf" as="font" type="font/ttf" crossorigin />
+    <title>Zevu · Pengelola Akun AI</title>
+  </head>
+  <body>
+    <div id="zvsp" class="zvsp-play" aria-hidden="true">
+      <div class="zvsp-logo"><img class="zvsp-lime" src="/splash/lime.png" alt=""><img class="zvsp-back" src="/splash/back.png" alt=""><img class="zvsp-front" src="/splash/front.png" alt="" fetchpriority="high" decoding="sync"></div>
+      <div class="zvsp-name"><span>Z</span><span>E</span><span>V</span><span>U</span></div>
+      <div class="zvsp-tag"><span>AI</span> <span>Space</span></div>
+    </div>
+    <script src="/splash.js"></script>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

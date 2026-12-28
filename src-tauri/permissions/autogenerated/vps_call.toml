@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vps-call"
+description = "Enables the vps_call command without any pre-configured scope."
+commands.allow = ["vps_call"]
+
+[[permission]]
+identifier = "deny-vps-call"
+description = "Denies the vps_call command without any pre-configured scope."
+commands.deny = ["vps_call"]

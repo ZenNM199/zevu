@@ -1,0 +1,22 @@
+{
+  "name": "multi-agent-account-manager",
+  "private": true,
+  "version": "1.0.58",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "node scripts/check-no-chinese.mjs && tsc && vite build && node scripts/check-no-chinese.mjs --dist",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "check:chinese": "node scripts/check-no-chinese.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.12.5",
+    "pdfjs-dist": "^6.5.438"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.5",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0"
+  }
+}

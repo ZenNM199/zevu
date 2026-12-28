@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-zevu023-set"
+description = "Enables the zevu023_set command without any pre-configured scope."
+commands.allow = ["zevu023_set"]
+
+[[permission]]
+identifier = "deny-zevu023-set"
+description = "Denies the zevu023_set command without any pre-configured scope."
+commands.deny = ["zevu023_set"]

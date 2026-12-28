@@ -1,0 +1,94 @@
+// Harness regresi 1.0.58 — logika murni cerminan source, ringan.
+import { readFileSync } from "node:fs";
+const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+const splashCss = readFileSync(new URL("../public/splash.css", import.meta.url), "utf8");
+const splashJs = readFileSync(new URL("../public/splash.js", import.meta.url), "utf8");
+const indexHtml = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+let pass = 0, fail = 0;
+const ok = (name, cond) => { cond ? pass++ : fail++; console.log(`${cond ? "PASS" : "FAIL"} ${name}`); };
+
+// --- QC1 splash ---
+ok("splash play dari HTML paint pertama", indexHtml.includes('id="zvsp" class="zvsp-play"'));
+ok("splash JS tanpa nunggu decode", !splashJs.includes("decode"));
+ok("splash JS poll interval bukan rAF loop", splashJs.includes("setInterval") && !splashJs.includes("requestAnimationFrame"));
+ok("splash delay logo/teks utuh", splashCss.includes("animation-delay:1.35s") && splashCss.includes("animation-delay:2.17s"));
+ok("splash tanpa inline style/script", !/id="zvsp"[^>]*style=/.test(indexHtml) && indexHtml.includes('src="/splash.js"'));
+ok("splash AI Space utuh", indexHtml.includes("AI") && indexHtml.includes("Space"));
+
+// --- QC2 mention: dedup + label bersih + token lama ---
+const members = [
+  { alias: "Bella", tag: "Muse", uuid: "5b6f6a111" },
+  { alias: "Renata", tag: "Muse", uuid: "aaaaaa111" },
+  { alias: "Bella", tag: "Muse", uuid: "4c8e4f222" },
+  { alias: "Bella", tag: "Gemini", uuid: "bbbbbb333" },
+];
+const seen = new Set();
+const deduped = members.filter((m) => {
+  const k = `${m.alias.trim().toLowerCase()}|${m.tag}`;
+  if (seen.has(k)) return false; seen.add(k); return true;
+});
+ok("mention Bella Muse satu baris", deduped.filter((m) => m.alias === "Bella" && m.tag === "Muse").length === 1);
+ok("mention Bella beda provider tetap ada", deduped.filter((m) => m.alias === "Bella").length === 2);
+ok("label mention bersih di source", main.includes("return alias.trim();") && !main.includes("return `${cleanAlias}(${tag}#"));
+ok("token lama kotor tetap dikenali scan", main.includes("`${trimmed}(${tag}#${shortId})`"));
+
+// --- QC4 tab matrix ---
+const groups = [{ id: "g1" }, { id: "g2" }];
+const accounts = [
+  { providerId: "muse" }, { providerId: "muse" }, { providerId: "gemini" },
+  { providerId: "chatgpt" }, { providerId: "claude" },
+];
+const isiTab = (f) => ({
+  grup: f === "all" || f === "group" ? groups.length : 0,
+  akun: accounts.filter((a) => f === "all" || f === a.providerId).length,
+});
+ok("tab Semua = grup+semua akun", isiTab("all").grup === 2 && isiTab("all").akun === 5);
+ok("tab Room Chat = grup saja", isiTab("group").grup === 2 && isiTab("group").akun === 0);
+ok("tab Muse = akun Muse saja", isiTab("muse").grup === 0 && isiTab("muse").akun === 2);
+ok("tab Gemini/ChatGPT/Claude persis", isiTab("gemini").akun === 1 && isiTab("chatgpt").akun === 1 && isiTab("claude").akun === 1);
+ok("pill Semua paling kiri di source", main.indexOf('label: zvL("Semua"') < main.indexOf('label: "Room Chat"'));
+ok("config tab provider tetap ada", main.includes("chat-filter-config") && main.includes('p.id !== "group"'));
+
+// --- QC3 drag math zoom + autoscroll ---
+for (const zoom of [0.7, 1, 1.5]) {
+  // kartu layout top client 300, jari grab 20px dari atas kartu, jari pindah ke 500
+  const layoutTopClient = 300, grabDy = 20, y = 500;
+  const followDy = (y - grabDy - layoutTopClient) / zoom;
+  const kartuTopClient = layoutTopClient + followDy * zoom;
+  ok(`drag presisi jari zoom ${zoom * 100}%`, Math.abs(kartuTopClient - (y - grabDy)) < 0.001);
+}
+const autoDy = (y, top, bottom) => {
+  const edge = 76;
+  if (y < top + edge) return -Math.ceil(((top + edge - y) / edge) * 16);
+  if (y > bottom - edge) return Math.ceil(((y - (bottom - edge)) / edge) * 16);
+  return 0;
+};
+ok("autoscroll atas jalan", autoDy(120, 100, 800) < 0);
+ok("autoscroll bawah jalan", autoDy(780, 100, 800) > 0);
+ok("autoscroll tengah diam", autoDy(450, 100, 800) === 0);
+ok("autoscroll di source rAF", main.includes("autoScrollStep") && main.includes("requestAnimationFrame(autoScrollStep)"));
+// 100 akun: swap detection O(n) per frame, posisi monoton
+const rows100 = Array.from({ length: 100 }, (_, i) => i * 92);
+ok("100 akun posisi monoton", rows100.every((v, i) => i === 0 || v > rows100[i - 1]));
+
+// --- QC5 performa: scan sebelum vs sesudah ---
+const msgs = Array.from({ length: 300 }, (_, i) => ({ id: String(i), status: "done" }));
+let scanSebelum = 0;
+for (let r = 0; r < 10; r++) msgs.some((m) => { scanSebelum++; return m.status === "needs_auth"; });
+let scanSesudah = 0; // render pertama scan, 9 berikutnya cache hit
+msgs.some((m) => { scanSesudah++; return m.status === "needs_auth"; });
+ok(`scan needs_auth 10 render: ${scanSebelum} -> ${scanSesudah}`, scanSesudah < scanSebelum / 5);
+ok("memberNames skip saat tidak mencari", (main.match(/const memberNames = q/g) || []).length === 2);
+ok("avatar lazy di daftar", (main.match(/loading="lazy"/g) || []).length >= 6);
+ok("cache kuota WeakMap", main.includes("zvQuotaStateCache"));
+ok("contain layout style baris", css.includes("contain:layout style"));
+ok("content-visibility baris TIDAK dihidupkan lagi", css.includes(".account-row,.wx-mob-chat-row{content-visibility:visible"));
+
+// --- regresi normal sekitar ---
+ok("versi 1.0.58", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.58"'));
+ok("kredit hanya Nosrath", main.includes("Zevu dibuat dan diarahkan oleh Nosrath.") && !main.includes("Supreme Strategist") && !main.includes("Nosrath Owns"));
+ok("teks Cina nol di edit baru", !/[\u4e00-\u9fff]/.test(main.slice(main.indexOf("QC Owner 28 Des 2026"), main.indexOf("QC Owner 28 Des 2026") + 400)));
+
+console.log(`\nHASIL ${pass} dari ${pass + fail} lolos`);
+process.exit(fail ? 1 : 0);

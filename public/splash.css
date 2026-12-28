@@ -1,0 +1,25 @@
+html,body{background:#050f0e;margin:0}
+#zvsp{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;position:fixed;inset:0;z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 40%,#10201c 0,#050f0e 64%);color:#fff;pointer-events:none;contain:strict;transition:opacity .22s ease-out}
+#zvsp.zvsp-out{opacity:0}
+#zvsp .zvsp-logo{position:relative;width:min(210px,58vw);aspect-ratio:1}
+#zvsp .zvsp-logo img{position:absolute;inset:0;width:100%;height:100%;opacity:0;will-change:transform,opacity;backface-visibility:hidden;transform:translate3d(0,0,0)}
+#zvsp.zvsp-play .zvsp-front{animation:zvspA .8s cubic-bezier(.22,.8,.24,1) both}
+#zvsp.zvsp-play .zvsp-back{animation:zvspB .75s .3s cubic-bezier(.22,.8,.24,1) both}
+#zvsp.zvsp-play .zvsp-lime{animation:zvspB .75s .55s cubic-bezier(.22,.8,.24,1) both}
+#zvsp .zvsp-name{overflow:hidden;margin-top:12px;font-size:36px;font-weight:900;letter-spacing:-.02em;line-height:1.15}
+#zvsp .zvsp-name span,#zvsp .zvsp-tag span{display:inline-block;opacity:0;background:none!important;padding:0!important;border-radius:0!important;will-change:transform,opacity}
+#zvsp.zvsp-play .zvsp-name span,#zvsp.zvsp-play .zvsp-tag span{animation:zvspC .65s cubic-bezier(.23,1,.32,1) both}
+/* Logo 3 lapis selesai 1,30 dtk; teks baru naik sesudahnya.
+   Delay di CSS, BUKAN style atribut: style atribut diblok CSP
+   nonce Tauri (akar teks duluan + bar token full). */
+#zvsp.zvsp-play .zvsp-name span:nth-child(1){animation-delay:1.35s}
+#zvsp.zvsp-play .zvsp-name span:nth-child(2){animation-delay:1.43s}
+#zvsp.zvsp-play .zvsp-name span:nth-child(3){animation-delay:1.51s}
+#zvsp.zvsp-play .zvsp-name span:nth-child(4){animation-delay:1.59s}
+#zvsp.zvsp-play .zvsp-tag span:nth-child(1){animation-delay:2.05s}
+#zvsp.zvsp-play .zvsp-tag span:nth-child(2){animation-delay:2.17s}
+#zvsp .zvsp-tag{color:#a3e635;font-size:13px;margin-top:8px;letter-spacing:.12em;text-align:center;padding-left:.24em;font-weight:600;background:none}
+@keyframes zvspA{from{opacity:0;transform:translate3d(0,20px,0) scale(.93)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
+@keyframes zvspB{from{opacity:0;transform:translate3d(-16px,16px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
+@keyframes zvspC{from{opacity:0;transform:translate3d(0,110%,0)}to{opacity:1;transform:translate3d(0,0,0)}}
+@media (prefers-reduced-motion:reduce){#zvsp *{animation-duration:.01s!important;animation-delay:0s!important}}
