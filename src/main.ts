@@ -6210,7 +6210,19 @@ function zvClipFlip(box: HTMLElement, delta: number, opening: boolean,
   const lepasTinggi = zvTinggiMulai();
   const fullH = zvElHeight(box);
   const fromH = opening ? Math.max(0, fullH - delta) : fullH;
-  const toH = opening ? fullH : Math.max(0, fullH - delta);
+  /* Grup raksasa (29-100 akun): yang dianimasikan hanya setinggi yang
+     kelihatan di layar. Delta ribuan px dipadatkan 520ms membuat isi
+     melompat ratusan px per frame = frame hantu tumpang tindih.
+     Sesudah animasi, tinggi dilepas ke penuh saat tepi bawah dan
+     tetangga sudah di bawah layar, snap-nya tidak kelihatan. */
+  const boxTop = box.getBoundingClientRect().top / zevuZoomFactor();
+  const visibleDelta = opening
+    ? Math.max(0, Math.min(delta, window.innerHeight - boxTop + 120))
+    : delta;
+  const toH = opening ? fromH + visibleDelta : Math.max(0, fullH - delta);
+  const durasi = opening && visibleDelta < delta
+    ? Math.max(320, Math.min(440, 300 + visibleDelta * 0.18))
+    : duration;
   const cs = getComputedStyle(box);
   const kolaps = Math.min(fromH, toH) < 2;
   const extras = ["paddingTop","paddingBottom","marginTop","marginBottom",
@@ -6236,6 +6248,16 @@ function zvClipFlip(box: HTMLElement, delta: number, opening: boolean,
   }
   box.style.overflow = "hidden";
   box.classList.add("zv-tinggi-anim");
+  const barisDisembunyikan: HTMLElement[] = [];
+  if (opening && visibleDelta < delta) {
+    box.querySelectorAll<HTMLElement>(".account-row, .wx-mob-chat-row").forEach((row) => {
+      if (row.offsetTop > fromH + visibleDelta + 200) {
+        row.style.display = "none";
+        barisDisembunyikan.push(row);
+      }
+    });
+  }
+  const pulihkanBaris = () => barisDisembunyikan.forEach((row) => { row.style.display = ""; });
   box.style.height = `${fromH}px`;
   if (kolaps && fromH < 2) extras.forEach((k) => { box.style[k] = "0px"; });
   let anim: Animation | null = null;
@@ -6245,12 +6267,14 @@ function zvClipFlip(box: HTMLElement, delta: number, opening: boolean,
     zvTinggiJalan.delete(box);
     release(); lepasTinggi();
     anim?.cancel();
+    pulihkanBaris();
     box.style.height = ""; box.style.overflow = prevOverflow; box.style.flexWrap = prevWrap;
     if (kolaps) extras.forEach((k) => { box.style[k] = ""; });
     box.classList.remove("zv-tinggi-anim");
   });
   const cleanup = () => {
     anim?.cancel();
+    pulihkanBaris();
     box.style.height = ""; box.style.overflow = prevOverflow; box.style.flexWrap = prevWrap;
     if (kolaps) extras.forEach((k) => { box.style[k] = ""; });
     box.classList.remove("zv-tinggi-anim");
@@ -6281,11 +6305,11 @@ function zvClipFlip(box: HTMLElement, delta: number, opening: boolean,
     }
     cleanup();
   };
-  window.setTimeout(finish, duration + 700);
+  window.setTimeout(finish, durasi + 700);
   zevuAfterPaint(() => {
     if (finished || !box.isConnected) { finish(); return; }
     anim = box.animate([frame(fromH), frame(toH)],
-      { duration, easing: ZV_TINGGI_EASE, fill: "forwards" });
+      { duration: durasi, easing: ZV_TINGGI_EASE, fill: "forwards" });
     zevuFinish(anim, finish);
   });
 }
@@ -6446,6 +6470,28 @@ function modalOverlayClass(): string {
   return shouldAnimateModal ? "inline-modal animate-in" : "inline-modal";
 }
 const groupDrafts: Record<string, string> = {};
+/* Bubble optimistis Room Chat: pesan sendiri tampil seketika frame yang
+   sama seperti aplikasi chat lain, backend menyusul di belakang.
+   baseline = jumlah pesan user isi sama sebelum kirim, buat mengenali
+   salinan backend-nya tanpa menghapus kiriman sah yang isinya sama. */
+interface ZvPendingGroupMsg { msg: GroupChatMessage; baseline: number }
+const zvPendingGroupMsgs: Record<string, ZvPendingGroupMsg[]> = {};
+function zvGroupMessagesWithPending(group: GroupChatRecord): GroupChatMessage[] {
+  const seen = new Set<string>();
+  const deduped = group.messages.filter((m) => {
+    if (seen.has(m.id)) return false;
+    seen.add(m.id);
+    return true;
+  });
+  const pending = (zvPendingGroupMsgs[group.id] ?? []).filter((p) => {
+    const same = deduped.filter((m) => m.role === "user" && m.content === p.msg.content).length;
+    return same <= p.baseline;
+  });
+  if (pending.length !== (zvPendingGroupMsgs[group.id] ?? []).length) {
+    zvPendingGroupMsgs[group.id] = pending;
+  }
+  return pending.length ? [...deduped, ...pending.map((p) => p.msg)] : deduped;
+}
 const groupReplyToMsgId: Record<string, string | null> = {};
 const directReplyToMsgId: Record<string, string | null> = {};
 /* 0.2.3 Balas Room Chat: tekan lama (Balas+Salin, hanya dua) dan geser
@@ -9299,7 +9345,7 @@ function renderMemberAvatarNode(
   if (avUrl) {
     const logoCls = isServiceLogoUrl(avUrl) ? " service-logo" : "";
     const imgCls = isServiceLogoUrl(avUrl) ? "avatar-photo service-logo-img" : "avatar-photo";
-    return `<div class="avatar has-photo${logoCls} ${escapeHtml(extraClass)}"><img src="${escapeHtml(avUrl)}" class="${imgCls}" alt="" draggable="false" /></div>`;
+    return `<div class="avatar has-photo${logoCls} ${escapeHtml(extraClass)}"><img src="${escapeHtml(avUrl)}" class="${imgCls}" alt="" draggable="false" loading="lazy" decoding="async" width="36" height="36" /></div>`;
   }
   const cls = acc ? acc.providerId : "custom";
   const initial = Array.from((acc?.alias || fallbackName).trim())[0]?.toUpperCase() || "#";
@@ -9937,7 +9983,7 @@ function bindChatMessageScrollTracking(): void {
         return;
       }
       msgEl.dataset.userScrolled = "1";
-      const atBottom = msgEl.scrollHeight - msgEl.scrollTop - msgEl.clientHeight <= 96;
+      const atBottom = msgEl.scrollHeight - msgEl.scrollTop - msgEl.clientHeight <= 24;
       chatScrollStates[key] = {
         scrollTop: msgEl.scrollTop,
         atBottom,
@@ -9985,7 +10031,7 @@ function saveChatMessageScrollPositions(): void {
     if (chatScrollStates[key] && msgEl.dataset.userScrolled !== "1") {
       return;
     }
-    const atBottom = msgEl.scrollHeight - msgEl.scrollTop - msgEl.clientHeight <= 96;
+    const atBottom = msgEl.scrollHeight - msgEl.scrollTop - msgEl.clientHeight <= 24;
     chatScrollStates[key] = {
       scrollTop: msgEl.scrollTop,
       atBottom,
@@ -10602,6 +10648,55 @@ function currentProvider(state: ManagerSnapshot): ProviderInfo {
   );
 }
 
+/* Catatan rilis dari GitHub ditulis markdown; tampilkan rapi sebagai
+   judul + daftar poin, bukan teks mentah ## dan tanda strip.
+   Baris kredit di ujung catatan dibuang karena kredit tampil sekali
+   di bawah modal. Semua teks di-escape dulu, tidak ada HTML mentah. */
+function renderReleaseNotesHtml(raw: string): string {
+  const inline = (s: string): string =>
+    escapeHtml(s)
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/`([^`]+)`/g, "<code>$1</code>");
+  const lines = raw
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .filter((l) => !/^\s*(Zevu\s+)?dibuat(\s+dan\s+diarahkan)?\s+oleh\s+Nosrath\.?\s*$/i.test(l));
+  let html = "";
+  let inList = false;
+  const closeList = () => {
+    if (inList) {
+      html += "</ul>";
+      inList = false;
+    }
+  };
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      closeList();
+      continue;
+    }
+    const heading = trimmed.match(/^#{1,6}\s+(.*)$/);
+    if (heading) {
+      closeList();
+      html += `<div class="update-notes-title">${inline(heading[1])}</div>`;
+      continue;
+    }
+    const bullet = trimmed.match(/^[-*•]\s+(.*)$/);
+    if (bullet) {
+      if (!inList) {
+        html += '<ul class="update-notes-list">';
+        inList = true;
+      }
+      html += `<li>${inline(bullet[1])}</li>`;
+      continue;
+    }
+    closeList();
+    html += `<p class="update-notes-p">${inline(trimmed)}</p>`;
+  }
+  closeList();
+  return html;
+}
+
 function renderUpdateModal(): string {
   const res = updateState.result;
   const curVer = res ? res.currentVersion : "...";
@@ -10634,12 +10729,14 @@ function renderUpdateModal(): string {
   } else if (res) {
     const noteText = res.releaseNotes.trim();
     if (hasUpdate) {
-      bodyHtml += `<div class="update-notes">${escapeHtml(noteText || t("stability_improvements_and_bug_fixes"))}</div>`;
+      bodyHtml += `<div class="update-notes">${renderReleaseNotesHtml(noteText || t("stability_improvements_and_bug_fixes"))}</div>`;
       if (!res.downloadUrl) {
         bodyHtml += `<div class="modal-desc">${tHtml("no_automatic_installer_is_available_for_this")}</div>`;
       }
+    } else if (noteText) {
+      bodyHtml += `<div class="update-notes">${renderReleaseNotesHtml(noteText)}</div>`;
     } else {
-      bodyHtml += `<div class="modal-desc">${escapeHtml(noteText || t("you_re_up_to_date"))}</div>`;
+      bodyHtml += `<div class="modal-desc">${escapeHtml(t("you_re_up_to_date"))}</div>`;
     }
   }
 
@@ -10703,7 +10800,7 @@ function renderUpdateModal(): string {
         <div class="modal-title">${title}</div>
         ${versionRow}
         ${bodyHtml}
-        <div class="modal-desc">Zevu dibuat dan diarahkan oleh Nosrath.</div>
+        <div class="modal-desc">Zevu dibuat oleh Nosrath.</div>
         <div class="modal-footer">
           <button id="modal-cancel-btn" class="btn" type="button" ${updateState.installing ? "disabled" : ""}>${tHtml("close")}</button>
           ${pageBtn}
@@ -13421,7 +13518,41 @@ function closeMobileQuickMenu(done?: () => void): void {
   mobileQuickMenuOpen = false;
   document.querySelector<HTMLElement>(".mobile-quick-menu")?.remove();
   document.querySelector<HTMLElement>("#mobile-quick-backdrop")?.remove();
-  if (done) done(); else zvUrgent(() => rerenderPreservingScroll());
+  // Tutup = buang simpul saja, nol render layar di belakangnya.
+  if (done) done();
+}
+/* Menu + dibuka dengan menyisipkan simpul menu langsung ke header:
+   nol render Dashboard/Account (30-100 akun) hanya buat menu kecil.
+   Animasi membuka tetap, menutup langsung hilang. */
+function openMobileQuickMenuDom(state: ManagerSnapshot): void {
+  const header = document.querySelector<HTMLElement>(".mobile-im-header");
+  if (!header) { mobileQuickMenuOpen = true; rerenderPreservingScroll(); return; }
+  mobileQuickMenuOpen = true;
+  header.insertAdjacentHTML("beforeend", renderMobileQuickMenu(state));
+  const menu = header.querySelector<HTMLElement>(".mobile-quick-menu");
+  menu?.classList.add("zevu-menu-in");
+  header.querySelector<HTMLElement>("#mobile-quick-backdrop")
+    ?.addEventListener("click", () => closeMobileQuickMenu());
+  menu?.querySelectorAll<HTMLElement>("[data-quick-add-provider]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const targetPid = btn.dataset.quickAddProvider as ProviderId | undefined;
+      if (!targetPid) { closeMobileQuickMenu(); return; }
+      closeMobileQuickMenu(() => { void openAddModalForProvider(targetPid); });
+    });
+  });
+  menu?.querySelectorAll<HTMLElement>("[data-quick-action]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const action = btn.dataset.quickAction;
+      closeMobileQuickMenu(() => {
+        if (action === "create-group") void openCreateGroupModal(state);
+        else if (action === "external") void openExternalAgentsModal();
+        else if (action === "sync") void openSyncModal();
+      });
+    });
+  });
+  // Item preset ditangani delegasi global bootstrap.
 }
 function renderMobileQuickMenu(state: ManagerSnapshot): string {
   if (!mobileQuickMenuOpen) return "";
@@ -16082,16 +16213,17 @@ function renderGroupMessagesHtml(
     groupAliasCounts.set(k, (groupAliasCounts.get(k) ?? 0) + 1);
   }
   const groupQ = groupSearchQuery.trim().toLowerCase();
+  const allGroupMessages = zvGroupMessagesWithPending(activeGroup);
   const visibleGroupMessages = groupQ
-    ? activeGroup.messages.filter(
+    ? allGroupMessages.filter(
         (m) =>
           zvLower(m.id, m.content).includes(groupQ) ||
           (m.senderName ?? "").toLowerCase().includes(groupQ)
       )
-    : activeGroup.messages;
+    : allGroupMessages;
 
   let prevGroupMsgMs: number | null = null;
-  return (activeGroup.messages.length === 0
+  return (allGroupMessages.length === 0
     ? `
       <div class="group-empty-chat">
         <div class="group-empty-title">${tHtml("group_chat_is_ready")}</div>
@@ -17851,8 +17983,7 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#mobile-quick-menu-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
     if (mobileQuickMenuOpen) { closeMobileQuickMenu(); return; }
-    mobileQuickMenuOpen = true;
-    rerenderPreservingScroll();
+    openMobileQuickMenuDom(state);
   });
 
   document.querySelector("#mobile-quick-backdrop")?.addEventListener("click", () => {
@@ -18860,11 +18991,44 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
-  document.querySelector("#group-new-topic-btn")?.addEventListener("click", () => {
-    if (modal.kind !== "none" || !state.activeGroupId) return;
-    newTopicConfirmGroupId = state.activeGroupId;
-    rerenderPreservingScroll();
-  });
+  /* Topik Baru: baris konfirmasi disisipkan langsung menggantikan
+     tombolnya, nol render ruangan 19 anggota. Batal mengembalikan
+     tombol aslinya persis. */
+  const bindNewTopicBtn = (btn: HTMLElement) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "none" || !state.activeGroupId) return;
+      newTopicConfirmGroupId = state.activeGroupId;
+      const compact = btn.classList.contains("wx-toolbar-chip");
+      const tmp = document.createElement("div");
+      tmp.innerHTML = compact
+        ? `<div class="new-topic-confirm compact zevu-menu-in">
+             <button id="group-new-topic-keep-btn" class="btn primary" type="button">${tHtml("keep_context")}</button>
+             <button id="group-new-topic-clean-btn" class="btn" type="button">${tHtml("clear_all")}</button>
+             <button id="group-new-topic-cancel-btn" class="btn" type="button">${tHtml("cancel")}</button>
+           </div>`
+        : `<div class="new-topic-confirm zevu-menu-in">
+             <span class="new-topic-confirm-label">${tHtml("start_a_new_topic")}</span>
+             <button id="group-new-topic-keep-btn" class="btn primary" type="button">${tHtml("keep_shared_context")}</button>
+             <button id="group-new-topic-clean-btn" class="btn" type="button">${tHtml("clear_everything")}</button>
+             <button id="group-new-topic-cancel-btn" class="btn" type="button">${tHtml("cancel")}</button>
+           </div>`;
+      const confirmEl = tmp.firstElementChild as HTMLElement;
+      btn.replaceWith(confirmEl);
+      confirmEl.querySelector("#group-new-topic-cancel-btn")?.addEventListener("click", () => {
+        newTopicConfirmGroupId = null;
+        confirmEl.replaceWith(btn);
+        bindNewTopicBtn(btn);
+      });
+      confirmEl.querySelector("#group-new-topic-keep-btn")?.addEventListener("click", () => {
+        void startNewTopic(true);
+      });
+      confirmEl.querySelector("#group-new-topic-clean-btn")?.addEventListener("click", () => {
+        void startNewTopic(false);
+      });
+    });
+  };
+  const newTopicBtnEl = document.querySelector<HTMLElement>("#group-new-topic-btn");
+  if (newTopicBtnEl) bindNewTopicBtn(newTopicBtnEl);
 
   document.querySelector("#group-new-topic-cancel-btn")?.addEventListener("click", () => {
     newTopicConfirmGroupId = null;
@@ -18902,6 +19066,14 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
       (r, i) => t("point", i + 1, r.text.replace(/\s+/g, " ").slice(0, 280))
     );
     const snippet = `${head}\n${lines.join("\n")}`.slice(0, 1800);
+    // Badge Info naik seketika, backend menyusul di belakang.
+    const knowledgeBtn = document.querySelector<HTMLElement>("#group-knowledge-btn");
+    if (knowledgeBtn && !activeGroup.sharedContext?.trim()) {
+      knowledgeBtn.classList.add("active");
+      if (!knowledgeBtn.querySelector(".count-badge")) {
+        knowledgeBtn.insertAdjacentHTML("beforeend", '<span class="count-badge">1</span>');
+      }
+    }
     await callCommand("append_group_shared_context", {
       groupId: state.activeGroupId,
       snippet,
@@ -19211,7 +19383,34 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
     groupDrafts[gid] = "";
     groupAttachedFiles[gid] = [];
     groupReplyToMsgId[gid] = null;
-    render();
+    // Bubble sendiri tampil SEKETIKA frame yang sama; backend menyusul.
+    const baseline = (group?.messages ?? []).filter(
+      (m) => m.role === "user" && m.content === combinedContent
+    ).length;
+    const pendingId = `local:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+    (zvPendingGroupMsgs[gid] ??= []).push({
+      baseline,
+      msg: {
+        id: pendingId,
+        role: "user",
+        sender: null,
+        senderName: "",
+        content: combinedContent,
+        createdAtMs: Date.now(),
+        status: "sending",
+        targets: chosen,
+        error: null,
+        replyToId,
+      },
+    });
+    // Kolom pesan dibersihkan langsung di DOM: textarea yang masih fokus
+    // tidak disinkronkan morph, sisa teksnya jadi placeholder tumpang tindih.
+    const composerEl = document.querySelector<HTMLTextAreaElement>("#group-chat-input");
+    if (composerEl) {
+      composerEl.value = "";
+      autoResizeComposerTextarea(composerEl);
+    }
+    zvUrgent(() => render());
     restoreScrollPosition();
     let ok = false;
     try {
@@ -19229,6 +19428,9 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
     } finally {
       groupSending = false;
       if (!ok) {
+        zvPendingGroupMsgs[gid] = (zvPendingGroupMsgs[gid] ?? []).filter(
+          (p) => p.msg.id !== pendingId
+        );
         if (!groupDrafts[gid] && raw) groupDrafts[gid] = raw;
         if ((groupAttachedFiles[gid] ?? []).length === 0 && files.length > 0) {
           groupAttachedFiles[gid] = files;
@@ -23699,7 +23901,9 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
         const prevHeight = (prevCard?.getBoundingClientRect().height ?? 0) / zevuZoomFactor();
         modal.tab = nextTab;
         modal.error = undefined;
-        render();
+        // Mendesak: penahan render animasi modal (520ms) tidak boleh
+        // membuat tab Skill/Peran delay dan glitch tumpang tindih.
+        zvUrgent(() => render());
         if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
           const soft = ZEVU_IN;
           const indicator = document.querySelector<HTMLElement>(".knowledge-tab-indicator");

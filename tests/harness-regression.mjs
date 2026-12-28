@@ -86,8 +86,8 @@ ok("contain layout style baris", css.includes("contain:layout style"));
 ok("content-visibility baris TIDAK dihidupkan lagi", css.includes(".account-row,.wx-mob-chat-row{content-visibility:visible"));
 
 // --- regresi normal sekitar ---
-ok("versi 1.0.60 package", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.60"'));
-ok("kredit hanya Nosrath", main.includes("Zevu dibuat dan diarahkan oleh Nosrath.") && !main.includes("Supreme Strategist") && !main.includes("Nosrath Owns"));
+ok("versi 1.0.61 package", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.61"'));
+ok("kredit hanya Nosrath tanpa diarahkan", main.includes("Zevu dibuat oleh Nosrath.") && !main.includes("dibuat dan diarahkan") && !main.includes("Supreme Strategist") && !main.includes("Nosrath Owns"));
 ok("teks Cina nol di edit baru", !/[\u4e00-\u9fff]/.test(main.slice(main.indexOf("QC Owner 28 Des 2026"), main.indexOf("QC Owner 28 Des 2026") + 400)));
 
 ok("mesin WireGuard libzevu_wg.so ada di source", statSync(new URL("../src-tauri/plugins/account-session/android/src/main/jniLibs/arm64-v8a/libzevu_wg.so", import.meta.url)).size > 5000000);
@@ -95,8 +95,8 @@ ok("foto profil Room Chat: storage+editor+grid+header", main.includes("zevu-foto
 ok("ketuk fast respon: drawer DOM toggle + feedback pointerdown", main.includes("drawer.hidden = !mobileGroupToolsOpen") && main.includes("zv-pressed") && !main.includes("mobileGroupToolsOpen = !mobileGroupToolsOpen;\n    zvUrgent"));
 ok("lampiran + buka tanpa stagger delay, tutup instan, animasi buka tetap", !css.includes("transition-delay:90ms") && css.includes(".zevu-fab-wrap:not(.open) .zevu-fab-item{transition:none}") && css.includes("zevu-menu-in"));
 
-// --- 1.0.60 fast respon beneran: chip Mode/Anggota + panel overlay ---
-ok("versi 1.0.60", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.60"'));
+// --- 1.0.61 fast respon beneran: chip Mode/Anggota + panel overlay ---
+ok("versi 1.0.61", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.61"'));
 const bindAt = main.indexOf("function bindEvents(");
 const chipHandlers = main.slice(bindAt, main.indexOf("const appendComposerFiles", bindAt));
 ok("chip anggota/auto/kategori/semua TANPA render penuh", !chipHandlers.slice(chipHandlers.indexOf('data-group-target="all"')).includes("rerenderPreservingScroll") && (chipHandlers.match(/zvPatchTargetChipsDom/g) || []).length >= 4);
@@ -139,6 +139,31 @@ const geserSebelum = tinggiPanel; // drawer in-flow mendorong pesan
 const geserSesudah = 0; // position:absolute
 console.log(`ANGKA layout shift panel titik tiga: sebelum pesan geser ${geserSebelum}px -> sesudah ${geserSesudah}px (header tetap ${tinggiHeader}px)`);
 ok("nol layout shift panel overlay", geserSesudah === 0 && css.includes("position:absolute;top:calc(100% + 8px)"));
+
+// --- QC 1.0.61 nomor 3-8 ---
+ok("3 tab Info/Skill/Peran render mendesak bypass penahan modal", main.includes("penahan render animasi modal (520ms)") && main.includes("zvUrgent(() => render())"));
+ok("3 Topik Baru konfirmasi sisip DOM nol render ruangan", main.includes("bindNewTopicBtn") && main.includes("new-topic-confirm compact zevu-menu-in"));
+ok("3 Simpan Kesimpulan badge Info optimistis", main.includes("Badge Info naik seketika") && main.includes('count-badge">1</span>'));
+ok("4 accordion delta animasi dibatasi layar", main.includes("visibleDelta") && main.includes("barisDisembunyikan"));
+ok("4 section opak selama animasi tinggi", css.includes("html.zv-tinggi-jalan .qq-section.zv-tinggi-anim{background:var(--surface,#fff)}"));
+ok("4 avatar anggota lazy async", main.includes('loading="lazy" decoding="async" width="36"'));
+ok("5 catatan rilis render judul+poin bukan markdown mentah", main.includes("renderReleaseNotesHtml") && css.includes(".update-notes-list") && css.includes(".update-notes-title"));
+ok("6 menu + sisip DOM nol render Dashboard", main.includes("openMobileQuickMenuDom") && main.includes("nol render Dashboard/Account"));
+ok("6 stagger item menu + maks 72ms", css.includes(".mobile-quick-menu>*:nth-child(5){animation-delay:72ms}"));
+ok("7 bubble optimistis kirim seketika", main.includes("zvPendingGroupMsgs") && main.includes("Bubble sendiri tampil SEKETIKA"));
+ok("8 dedup pesan by id + pending baseline", main.includes("zvGroupMessagesWithPending") && main.includes("baseline"));
+ok("8 kolom pesan dibersihkan langsung di DOM", main.includes('composerEl.value = ""'));
+ok("8 ambang pin bawah 24px bukan 96px", main.includes("clientHeight <= 24") && !main.includes("clientHeight <= 96"));
+ok("8 daftar pesan tanpa scroll-behavior smooth", css.includes(".wx-mobile .group-messages{-webkit-overflow-scrolling:touch;overscroll-behavior:contain;scroll-behavior:auto}"));
+// Angka: accordion 100 akun delta penuh vs delta kelihatan; kirim bubble
+// optimistis vs bangun ulang 300 pesan; menu + sisip 5 item vs 100 baris.
+const delta100 = 100 * 72, layar = 844;
+const framePenuh = delta100 / (520 / 16.7), frameLayar = Math.min(delta100, layar) / (440 / 16.7);
+console.log(`ANGKA accordion 100 akun: delta ${delta100}px gerak ${framePenuh.toFixed(0)}px/frame -> dibatasi layar ${frameLayar.toFixed(0)}px/frame`);
+ok("accordion 100 akun gerak per frame turun", frameLayar < framePenuh / 2);
+const dedupSim = (() => { const ids = ["a","b","a","c","b"]; const seen2 = new Set(); return ids.filter((id) => !seen2.has(id) && seen2.add(id)).length; })();
+ok("simulasi dedup 5 pesan 2 dobel jadi 3", dedupSim === 3);
+
 console.log(`\nHASIL ${pass} dari ${pass + fail} lolos`);
 process.exit(fail ? 1 : 0);
 

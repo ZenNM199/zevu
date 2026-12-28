@@ -5,7 +5,7 @@ Muse, Gemini, ChatGPT, dan Claude dalam satu aplikasi, lengkap dengan
 Room Chat, Mode Ringan, Dashboard Kuota, serta jalur per akun
 (VPS/Proxy/WireGuard) yang fail-closed agar IP akun tidak berubah diam-diam.
 
-Dibuat dan diarahkan oleh **Nosrath**.
+Zevu dibuat oleh **Nosrath**.
 
 ## Unduh
 

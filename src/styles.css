@@ -2159,10 +2159,48 @@ body,
   font-size: 11.5px;
   line-height: 1.55;
   color: var(--text-sub);
-  white-space: pre-wrap;
   word-break: break-word;
   user-select: text;
   -webkit-user-select: text;
+}
+
+.update-notes-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-main);
+  margin: 2px 0 6px;
+}
+
+.update-notes-p {
+  margin: 0 0 6px;
+}
+
+.update-notes-p:last-child {
+  margin-bottom: 0;
+}
+
+.update-notes-list {
+  margin: 0 0 6px;
+  padding-left: 16px;
+}
+
+.update-notes-list:last-child {
+  margin-bottom: 0;
+}
+
+.update-notes-list li {
+  margin: 0 0 3px;
+}
+
+.update-notes-list li:last-child {
+  margin-bottom: 0;
+}
+
+.update-notes code {
+  font-size: 11px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(100, 116, 139, 0.16);
 }
 
 .update-progress-wrap {
@@ -12367,8 +12405,9 @@ button{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 /* Gerak halus: hanya transform/opacity di jalur animasi, easing 120Hz-friendly */
 :root{--ease-out:cubic-bezier(.22,1,.36,1);--ease-spring:cubic-bezier(.34,1.3,.64,1)}
 html{scroll-behavior:smooth}
-.mobile-im-scroll,.wx-mobile .group-messages,.account-list,.settings-tab-body,.me-scroll-content,.qq-group-list,.modal-body{
+.mobile-im-scroll,.account-list,.settings-tab-body,.me-scroll-content,.qq-group-list,.modal-body{
   -webkit-overflow-scrolling:touch;overscroll-behavior:contain;scroll-behavior:smooth}
+.wx-mobile .group-messages{-webkit-overflow-scrolling:touch;overscroll-behavior:contain;scroll-behavior:auto}
 button,.btn,.mobile-nav-item,.account-row,.wx-mob-chat-row,.me-cell,.qq-section-head{
   transition:transform .16s var(--ease-out),background-color .16s var(--ease-out),border-color .16s var(--ease-out),opacity .16s var(--ease-out)}
 button:active,.btn:active,.mobile-nav-item:active,.me-cell:active{transform:scale(.975)}
@@ -13202,11 +13241,11 @@ html.zevu-zooming .settings-modal-card{backface-visibility:hidden;box-shadow:0 2
   100%{opacity:0;transform:translate3d(0,-14px,0) scale(.94)}}
 .wx-top-toast.zevu-toast-in .wx-top-toast-dot{animation:zevu-avatar-pop .6s var(--d3-pop) both}
 /* Menu cepat: item masuk berurutan */
-.mobile-quick-menu>*{animation:zevu-menu-item-in .38s var(--d3-pop) both}
-.mobile-quick-menu>*:nth-child(2){animation-delay:35ms}
-.mobile-quick-menu>*:nth-child(3){animation-delay:70ms}
-.mobile-quick-menu>*:nth-child(4){animation-delay:105ms}
-.mobile-quick-menu>*:nth-child(5){animation-delay:140ms}
+.mobile-quick-menu>*{animation:zevu-menu-item-in .22s var(--d3-pop) both}
+.mobile-quick-menu>*:nth-child(2){animation-delay:18ms}
+.mobile-quick-menu>*:nth-child(3){animation-delay:36ms}
+.mobile-quick-menu>*:nth-child(4){animation-delay:54ms}
+.mobile-quick-menu>*:nth-child(5){animation-delay:72ms}
 @keyframes zevu-menu-item-in{from{opacity:0;transform:translate3d(10px,0,0)}to{opacity:1;transform:translate3d(0,0,0)}}
 /* Ganti tema/aksen: crossfade warna sekali jalan, lalu lepas */
 html.zevu-theme-fade,html.zevu-theme-fade body,html.zevu-theme-fade *{
@@ -14989,7 +15028,8 @@ html[data-theme="dark"]{
 html.zv-tinggi-jalan .mobile-bottom-nav{
   -webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 html.zv-tinggi-jalan .quota-bar-fill::after{animation-play-state:paused}
-html.zv-tinggi-jalan .qq-section{contain:layout style}
+html.zv-tinggi-jalan .qq-section{contain:layout style;box-shadow:none}
+html.zv-tinggi-jalan .qq-section.zv-tinggi-anim{background:var(--surface,#fff)}
 /* QC HP 0.3.4 kapsul sync: SATU animasi. Dulu kapsul yang sama menjalankan
    CSS zv-capsule-in 420ms (opacity 0 + translate -10px + scale, mulai saat
    simpul lahir) DAN WAAPI tinggi 300ms sesudah dua rAF: pita gepeng tembus
@@ -15272,3 +15312,9 @@ html[data-theme="dark"] .zv-btn.ghost.danger{border-color:rgba(248,113,113,.5)}
    ikut bergeser naik/turun saat menu timbul dan hilang. */
 .wx-mobile .wx-mob-group-header{position:relative;z-index:40}
 .wx-mobile .wx-mob-group-tools-drawer{position:absolute;top:calc(100% + 8px);left:10px;right:10px;z-index:41;background:var(--wx-mob-bar);border:1px solid var(--wx-mob-divider);border-radius:16px;padding:12px;box-shadow:0 18px 44px rgba(0,0,0,.28);max-height:min(62dvh,520px);overflow-y:auto;overscroll-behavior:contain;transform-origin:top right}
+
+/* Pill Antre/Berpikir tinggi tetap: ganti status tidak mengubah tinggi
+   baris, chat tidak lompat. Placeholder composer bersih satu lapisan. */
+.group-status-pill{display:inline-flex;align-items:center;min-height:18px;box-sizing:border-box}
+.group-msg-pending{min-height:20px}
+.group-chat-input::placeholder{opacity:.55}
