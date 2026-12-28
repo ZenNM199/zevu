@@ -27293,8 +27293,7 @@ async function bootstrap(): Promise<void> {
         body.classList.remove("zv-acc-hidden");
         zvAccOpen(body);
       } else {
-        zvBatalkanTinggi(body);
-        body.classList.add("zv-acc-hidden");
+        zvAccClose(body, () => body.classList.add("zv-acc-hidden"));
       }
     }
   });
