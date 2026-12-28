@@ -297,7 +297,7 @@ ok("4.65 FLIP mati dibuang", !main.includes("captureZevuRowRects") && !main.incl
 const tabHandler = main.slice(main.indexOf('closest<HTMLElement>("[data-mobile-tab]")'), main.indexOf('closest<HTMLElement>("[data-zevu-note]")'));
 ok("4.65 tab swap tugas ketuk sama nol double-rAF", tabHandler.includes("zvUrgent(() => render())") && !tabHandler.includes("zvRenderBerikut") && !tabHandler.includes("zvFrameBerikut"));
 const filterHandler = main.slice(main.indexOf('querySelectorAll<HTMLElement>("[data-chat-filter]")'), main.indexOf('querySelector("#chat-filter-config-btn")'));
-ok("4.65 filter ganti hanya daftar dari cache, nol shell/double-rAF", filterHandler.includes("zvFilterListCache.get") && filterHandler.includes("listEl.replaceWith(newList)") && filterHandler.includes("zvBindChatRows(newList, state, provider)") && !filterHandler.includes("zvFrameBerikut"));
+ok("4.65 filter ganti hanya daftar dari cache, nol shell/double-rAF", filterHandler.includes("zvFilterListCache.get") && filterHandler.includes("listEl.replaceWith(newList)") && filterHandler.includes("zvBindChatRows(newList, state, provider, openAccountSession, openExternalDirectSession)") && !filterHandler.includes("zvFrameBerikut"));
 ok("4.65 cache dibangun idle + disimpan sesudah render", main.includes("requestIdleCallback") && main.includes("zvJadwalCacheFilter(snapshot, isMobile)") && main.includes("listEl.outerHTML"));
 ok("4.65 pill pop tetap di swap filter", filterHandler.includes('classList.add("zevu-pill-pop")'));
 const regionCacheSim = new Map([["m:all", baris100.join("")], ["m:group", "<div>grup</div>"]]);

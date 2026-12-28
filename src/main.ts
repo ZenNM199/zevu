@@ -6647,9 +6647,7 @@ let lastRenderedMobileTab: MobileTab | null = null;
 let lastRenderedChatFilter: string | null = null;
 /* 1.0.36 anti-kedip + performa: HTML modal terakhir yang benar-benar
    tampil, status menu cepat/toast terakhir untuk animasi sekali jalan. */
-let lastRenderedModalHtml = "";
 let lastRenderedNoticeText: string | null = null;
-let lastRenderedDownloadKey = "";
 let prevQuickMenuOpen = false;
 let prevDownloadToastKey = "";
 
@@ -18255,9 +18253,7 @@ function renderNow(): void {
       prevQuickMenuOpen = mobileQuickMenuOpen;
       prevDownloadToastKey = downloadKeyNow;
       lastRenderedModalKind = modal.kind;
-      lastRenderedModalHtml = modalHtmlKey;
       lastRenderedNoticeText = noticeTextNow;
-      lastRenderedDownloadKey = downloadKeyNow;
       lastRenderedMobileTab = mobileTab;
       lastRenderedChatFilter = chatPlatformFilter;
       shouldAnimateModal = false;
@@ -18311,9 +18307,7 @@ function renderNow(): void {
   // HTML identik = nol bongkar DOM, nol rebind listener, ketuk aman.
   if (nextHtml === lastRenderedHtml && root.firstElementChild) {
     lastRenderedModalKind = modal.kind;
-    lastRenderedModalHtml = modalHtmlKey;
     lastRenderedNoticeText = noticeTextNow;
-    lastRenderedDownloadKey = downloadKeyNow;
     shouldAnimateModal = false;
     lastRenderedMobileTab = mobileTab;
     lastRenderedChatFilter = chatPlatformFilter;
@@ -18446,9 +18440,7 @@ function renderNow(): void {
       }
     });
   }
-  lastRenderedModalHtml = modalHtmlKey;
   lastRenderedNoticeText = noticeTextNow;
-  lastRenderedDownloadKey = downloadKeyNow;
   if (accountInputSelection && !zvKeptInput) {
     const input = document.getElementById(accountInputSelection.id) as
       | HTMLInputElement
@@ -19007,7 +18999,7 @@ function bindGroupMessageRegionEvents(
    tidak di-bind ulang. Panggilan swap wajib lewat zvGuardedBind
    supaya hitungan listener tercatat (simpul yang dipertahankan
    morph render berikutnya tidak dobel). */
-function zvBindChatRows(root: ParentNode, state: ManagerSnapshot, provider: ProviderInfo): void {
+function zvBindChatRows(root: ParentNode, state: ManagerSnapshot, provider: ProviderInfo, openAccountSession: (targetPid: ProviderId, uuid: string) => Promise<void>, openExternalDirectSession: (ext: ExternalAgentRecord) => Promise<void>): void {
   root.querySelectorAll<HTMLElement>("[data-mobile-ext-chat-id]").forEach((row) => {
     row.addEventListener("click", async () => {
       if (modal.kind !== "none") return;
@@ -19671,7 +19663,7 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
     render();
   });
 
-  zvBindChatRows(document, state, provider);
+  zvBindChatRows(document, state, provider, openAccountSession, openExternalDirectSession);
 
   document.querySelectorAll<HTMLElement>("[data-desktop-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -19718,7 +19710,7 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
           const newList = tpl.content.firstElementChild as HTMLElement | null;
           if (newList) {
             listEl.replaceWith(newList);
-            zvGuardedBind(() => zvBindChatRows(newList, state, provider));
+            zvGuardedBind(() => zvBindChatRows(newList, state, provider, openAccountSession, openExternalDirectSession));
             lastRenderedChatFilter = next;
             zvLastBgSig = `${mobile}|${mobileTab}|${viewMode}|${state.activeGroupId ?? ""}|${mobileGroupListOpen}|${state.activeAccount?.providerId ?? ""}:${state.activeAccount?.uuid ?? ""}|${next}`;
             restoreScrollPosition();
