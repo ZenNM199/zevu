@@ -166,6 +166,7 @@ jobs:
           - Mention Room Chat: nama tampil bersih satu kali, tidak dobel dan tanpa label teknis.
           - Geser urutan akun: kartu nempel presisi di jari dan daftar auto-scroll mulus di tepi atas/bawah, enak sampai 100 akun.
           - Tab Dashboard: tab Semua paling kiri, tab Room Chat hanya berisi Room Chat.
+          - Foto profil Room Chat: ganti dari galeri dengan potong/geser, tampil di kartu dan header ruangan.
           - Pindah tab lebih ringan dan enteng di banyak akun, animasi tetap mulus.
 
           Paket \`id.zevu.app\`, update langsung menimpa versi sebelumnya, akun dan data tetap.

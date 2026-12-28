@@ -7381,6 +7381,8 @@ function renderGroupAvatarGrid(
   group: GroupChatRecord,
   sizeClass = ""
 ): string {
+  const fotoGrup = zvFotoGrup(group.id);
+  if (fotoGrup) return `<div class="wx-group-grid wx-group-foto ${sizeClass}"><img src="${escapeHtml(fotoGrup)}" alt="" loading="lazy" decoding="async" /></div>`;
   const members = group.members.slice(0, 4);
   if (members.length === 0) {
     return `<div class="wx-group-grid-empty ${sizeClass}">${tHtml("g")}</div>`;
@@ -9107,10 +9109,24 @@ function zvSimpanFotoAkun(): boolean {
 function zvBuangFotoAkun(providerId: string, uuid: string): void {
   if (delete zvFotoAkun[`${providerId}:${uuid}`]) zvSimpanFotoAkun();
 }
+/* Foto profil Room Chat pilihan Owner (28 Des 2026): penyimpanan lokal
+   terpisah per id ruangan, pola sama foto akun. Sync tidak punya jalan
+   menimpanya; tanpa foto pilihan tampilan grid anggota persis lama. */
+const ZV_FOTO_ROOM_KEY = "zevu-foto-room";
+let zvFotoRoom: Record<string, string> = {};
+try { zvFotoRoom = JSON.parse(localStorage.getItem(ZV_FOTO_ROOM_KEY) ?? "{}") || {}; } catch { zvFotoRoom = {}; }
+function zvFotoGrup(id?: string | null): string | undefined {
+  const v = id ? zvFotoRoom[id] : "";
+  return v && v.startsWith("data:image/") ? v : undefined;
+}
+function zvSimpanFotoRoom(): boolean {
+  try { localStorage.setItem(ZV_FOTO_ROOM_KEY, JSON.stringify(zvFotoRoom)); return true; }
+  catch { return false; }
+}
 /** Editor potong foto: geser satu jari, cubit dua jari, atau slider.
  *  Pemilih gambarnya input file yang sama jalannya dengan lampiran
  *  Room Chat (galeri Android, nol izin baru). Menutup instan. */
-function zvBukaEditorFoto(acc: AccountRecord): void {
+function zvBukaEditorFoto(nama: string, simpan: (data: string) => boolean): void {
   const input = document.createElement("input");
   input.type = "file"; input.accept = "image/*"; input.hidden = true;
   document.body.appendChild(input);
@@ -9119,19 +9135,19 @@ function zvBukaEditorFoto(acc: AccountRecord): void {
     if (!file) return;
     const url = URL.createObjectURL(file);
     const img = new Image();
-    img.onload = () => zvTampilEditorFoto(acc, img, url);
+    img.onload = () => zvTampilEditorFoto(nama, simpan, img, url);
     img.onerror = () => URL.revokeObjectURL(url);
     img.src = url;
   });
   input.click();
 }
-function zvTampilEditorFoto(acc: AccountRecord, img: HTMLImageElement, url: string): void {
+function zvTampilEditorFoto(nama: string, simpan: (data: string) => boolean, img: HTMLImageElement, url: string): void {
   document.querySelector(".zv-foto-wrap")?.remove();
   const wrap = document.createElement("div"); wrap.className = "zv-foto-wrap";
   wrap.setAttribute("role", "dialog"); wrap.setAttribute("aria-modal", "true");
   wrap.innerHTML = `<div class="zv-foto-kartu">
     <div class="zv-foto-judul">${escapeHtml(zvL("Ganti Foto", "Change Photo"))}</div>
-    <div class="zv-foto-nama">${escapeHtml(localizeAccountAlias(acc.alias))}</div>
+    <div class="zv-foto-nama">${escapeHtml(nama)}</div>
     <div class="zv-foto-panggung"><img alt="" draggable="false" /><i></i></div>
     <div class="zv-foto-hint">${escapeHtml(zvL("Geser foto untuk mengatur posisi, lalu cubit atau gunakan penggeser untuk memperbesar.", "Drag the photo to position it, then pinch or use the slider to zoom."))}</div>
     <label class="zv-foto-zoom"><b>${escapeHtml(zvL("Perbesar", "Zoom"))}</b><input type="range" min="1" max="3" step="0.01" value="1" /></label>
@@ -9197,10 +9213,7 @@ function zvTampilEditorFoto(acc: AccountRecord, img: HTMLImageElement, url: stri
     ctx.drawImage(img, sx, sy, sumber, sumber, 0, 0, keluar, keluar);
     let data = kanvas.toDataURL("image/jpeg", 0.84);
     if (data.length > 220_000) data = kanvas.toDataURL("image/jpeg", 0.72);
-    const kunci = zvFotoKunci(acc), lama = zvFotoAkun[kunci];
-    zvFotoAkun[kunci] = data;
-    if (!zvSimpanFotoAkun()) {
-      if (lama) zvFotoAkun[kunci] = lama; else delete zvFotoAkun[kunci];
+    if (!simpan(data)) {
       const err = wrap.querySelector<HTMLElement>(".zv-foto-err");
       if (err) err.textContent = zvL("Foto belum dapat disimpan karena penyimpanan aplikasi penuh. Foto sebelumnya tidak berubah.", "The photo could not be saved because app storage is full. The previous photo is unchanged.");
       return;
@@ -9224,7 +9237,30 @@ document.addEventListener("click", (e) => {
     zvSwitcherKey = "";
     zvUrgent(() => rerenderPreservingScroll());
     void zvPushSwitcher();
-  } else zvBukaEditorFoto(acc);
+  } else zvBukaEditorFoto(localizeAccountAlias(acc.alias), (data) => {
+    const kunci = zvFotoKunci(acc), lama = zvFotoAkun[kunci];
+    zvFotoAkun[kunci] = data;
+    if (!zvSimpanFotoAkun()) { if (lama) zvFotoAkun[kunci] = lama; else delete zvFotoAkun[kunci]; return false; }
+    return true;
+  });
+}, true);
+document.addEventListener("click", (e) => {
+  const t = e.target as HTMLElement | null;
+  const btn = t?.closest<HTMLElement>("[data-zv-foto-grup],[data-zv-foto-grup-bawaan]");
+  if (!btn || !snapshot) return;
+  const gid = btn.dataset.zvFotoGrup || btn.dataset.zvFotoGrupBawaan || "";
+  const g = snapshot.groupChats.find((x) => x.id === gid);
+  if (!g) return;
+  e.preventDefault(); e.stopPropagation();
+  if (btn.dataset.zvFotoGrupBawaan) {
+    if (delete zvFotoRoom[g.id]) zvSimpanFotoRoom();
+    zvUrgent(() => rerenderPreservingScroll());
+  } else zvBukaEditorFoto(g.name, (data) => {
+    const lama = zvFotoRoom[g.id];
+    zvFotoRoom[g.id] = data;
+    if (!zvSimpanFotoRoom()) { if (lama) zvFotoRoom[g.id] = lama; else delete zvFotoRoom[g.id]; return false; }
+    return true;
+  });
 }, true);
 
 function resolveAccountAvatarUrl(
@@ -11724,6 +11760,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card group-modal-card">
           <div class="modal-title">${editing ? t("edit_79728c", escapeHtml(gModal.group!.name)) : t("create_group_chat")}</div>
+          ${editing && gModal.group ? `<div class="zv-foto-baris">
+            <span class="zv-foto-ava">${zvFotoGrup(gModal.group.id) ? `<img src="${escapeHtml(zvFotoGrup(gModal.group.id) || "")}" alt="" />` : renderGroupAvatarGrid(state, gModal.group)}</span>
+            <button class="btn mini-test-btn" type="button" data-zv-foto-grup="${escapeHtml(gModal.group.id)}">${escapeHtml(zvL("Ganti Foto", "Change Photo"))}</button>
+            ${zvFotoGrup(gModal.group.id) ? `<button class="btn mini-test-btn" type="button" data-zv-foto-grup-bawaan="${escapeHtml(gModal.group.id)}">${escapeHtml(zvL("Foto Bawaan", "Default Photo"))}</button>` : ""}
+          </div>` : ""}
           <input id="modal-group-name-input" class="modal-input" maxlength="32" placeholder="${tHtml("group_name_e_g_product_brainstorm")}" aria-label="${tHtml("group_name")}" value="${escapeHtml(gModal.nameDraft)}" ${saving ? "disabled" : ""} />
           <div class="group-picker-head-row">
             <div class="modal-desc">${tHtml("choose_web_accounts_or_api_cli_agents")}</div>
@@ -14882,7 +14923,7 @@ function renderNativeDirectStageCard(
             : avatarHtml
         }
         <div class="cue-stage-heading">
-          <div class="placeholder-title">${escapeHtml(localizeAccountAlias(acc.alias))}</div>
+          <div class="placeholder-title">${escapeHtml(nama)}</div>
           ${authBadge}
         </div>
         <div class="placeholder-desc">
@@ -14983,7 +15024,7 @@ function renderNativeDirectStageCard(
         ${isModal ? `<div class="cue-modal-top"><span class="cue-modal-title">${tHtml("muse_account")}</span><button id="modal-cancel-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("close")}">✕</button></div>` : ""}
         ${avatarHtml}
         <div class="cue-stage-heading">
-          <div class="placeholder-title">${escapeHtml(localizeAccountAlias(acc.alias))}</div>
+          <div class="placeholder-title">${escapeHtml(nama)}</div>
           ${authBadge}
         </div>
         <div class="placeholder-desc">
@@ -15022,7 +15063,7 @@ function renderNativeDirectStageCard(
       ${isModal ? `<div class="cue-modal-top"><span class="cue-modal-title">${tHtml("muse_account_1fd376")}</span><button id="modal-cancel-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("close")}">✕</button></div>` : ""}
       ${avatarHtml}
       <div class="cue-stage-heading">
-        <div class="placeholder-title">${escapeHtml(localizeAccountAlias(acc.alias))}</div>
+        <div class="placeholder-title">${escapeHtml(nama)}</div>
         ${authBadge}
       </div>
       <div class="placeholder-desc">
@@ -16279,6 +16320,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       <div class="group-header-main" data-wx-drag="1">
         <div class="group-header-title-row" data-wx-drag="1">
           ${renderDesktopPaneToggleGroup()}
+          ${zvFotoGrup(activeGroup.id) ? `<span class="zv-room-foto"><img src="${escapeHtml(zvFotoGrup(activeGroup.id) || "")}" alt="" /></span>` : ""}
           <h2 class="group-chat-title">${escapeHtml(activeGroup.name)}</h2>
           <span class="wx-group-count-txt">(${activeGroup.members.length})</span>
           ${desktopImBadgesHtml}
@@ -16340,6 +16382,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       <div class="wx-mob-group-top-row">
         <div class="wx-mob-group-left">
           <button id="mobile-group-back-btn" class="ghost-icon-btn mobile-chat-back-btn" type="button" title="${tHtml("back_to_messages")}">${ICON_BACK}</button>
+          ${zvFotoGrup(activeGroup.id) ? `<span class="zv-room-foto"><img src="${escapeHtml(zvFotoGrup(activeGroup.id) || "")}" alt="" /></span>` : ""}
           <h2 class="group-chat-title wx-mob-group-title">${escapeHtml(activeGroup.name)}</h2>
           <span class="wx-group-count-txt">(${activeGroup.members.length})</span>
         </div>
