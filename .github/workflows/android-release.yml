@@ -134,6 +134,9 @@ jobs:
           "$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt2" dump badging "$APK" | head -n 3 | tee badging.txt
           grep -q "name='id.zevu.app'" badging.txt
           grep -q "versionName='$VERSION'" badging.txt
+          unzip -l "$APK" | tee apk-list.txt
+          grep -q "lib/arm64-v8a/libzevu_wg.so" apk-list.txt
+          grep -q "lib/arm64-v8a/libmulti_agent_account_manager_lib.so" apk-list.txt
           ls -la "$APK"
           sha256sum "$APK"
 
@@ -151,7 +154,7 @@ jobs:
           cat > notes.md <<EOF
           ## Zevu $VERSION
 
-          Perbaikan QC 28 Desember 2026:
+          Perbaikan regresi 1.0.58: mesin WireGuard yang hilang dari APK dikembalikan, WireGuard bisa konek lagi seperti 1.0.57. Isi perbaikan QC 28 Desember 2026 tetap:
 
           - Splash: animasi awal tidak macet lagi sebelum logo Z muncul.
           - Mention Room Chat: nama tampil bersih satu kali, tidak dobel dan tanpa label teknis.

@@ -1,5 +1,5 @@
-// Harness regresi 1.0.58 — logika murni cerminan source, ringan.
-import { readFileSync } from "node:fs";
+// Harness regresi 1.0.59 — logika murni cerminan source, ringan.
+import { readFileSync, statSync } from "node:fs";
 const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
 const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
 const splashCss = readFileSync(new URL("../public/splash.css", import.meta.url), "utf8");
@@ -86,9 +86,11 @@ ok("contain layout style baris", css.includes("contain:layout style"));
 ok("content-visibility baris TIDAK dihidupkan lagi", css.includes(".account-row,.wx-mob-chat-row{content-visibility:visible"));
 
 // --- regresi normal sekitar ---
-ok("versi 1.0.58", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.58"'));
+ok("versi 1.0.59", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.59"'));
 ok("kredit hanya Nosrath", main.includes("Zevu dibuat dan diarahkan oleh Nosrath.") && !main.includes("Supreme Strategist") && !main.includes("Nosrath Owns"));
 ok("teks Cina nol di edit baru", !/[\u4e00-\u9fff]/.test(main.slice(main.indexOf("QC Owner 28 Des 2026"), main.indexOf("QC Owner 28 Des 2026") + 400)));
 
+ok("mesin WireGuard libzevu_wg.so ada di source", statSync(new URL("../src-tauri/plugins/account-session/android/src/main/jniLibs/arm64-v8a/libzevu_wg.so", import.meta.url)).size > 5000000);
 console.log(`\nHASIL ${pass} dari ${pass + fail} lolos`);
 process.exit(fail ? 1 : 0);
+

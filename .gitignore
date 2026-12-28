@@ -15,6 +15,7 @@ src-tauri/gen/android/buildSrc/.kotlin
 src-tauri/gen/android/tauri.settings.gradle
 src-tauri/gen/android/local.properties
 *.so
+!src-tauri/plugins/account-session/android/src/main/jniLibs/arm64-v8a/libzevu_wg.so
 src-tauri/gen/apple
 src-tauri/plugins/account-session/android/build
 src-tauri/plugins/account-session/android/.tauri
