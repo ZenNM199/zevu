@@ -63,6 +63,9 @@ jobs:
           npm run tauri -- android init --ci --skip-targets-install || true
           # Kembalikan kustomisasi Zevu di atas hasil init; tauri.settings.gradle
           # hasil init dipertahankan karena berisi path runner yang benar.
+          # init membuat buildSrc paket id.zevu.app yang dobel dengan kustom
+          # com.ldjx.accountmanager; buang hasil init, pakai kustom saja.
+          rm -rf src-tauri/gen/android/buildSrc/src
           rsync -a --exclude tauri.settings.gradle --exclude app/build --exclude build \
             "$RUNNER_TEMP/gen-android-custom/" src-tauri/gen/android/
           # android init tidak menulis tauri.settings.gradle (biasanya lahir saat
