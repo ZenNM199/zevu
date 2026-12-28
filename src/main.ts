@@ -13524,6 +13524,10 @@ function closeMobileQuickMenu(done?: () => void): void {
 /* Menu + dibuka dengan menyisipkan simpul menu langsung ke header:
    nol render Dashboard/Account (30-100 akun) hanya buat menu kecil.
    Animasi membuka tetap, menutup langsung hilang. */
+let zvQuickMenuActions: {
+  add: (pid: ProviderId) => void;
+  sync: () => void;
+} | null = null;
 function openMobileQuickMenuDom(state: ManagerSnapshot): void {
   const header = document.querySelector<HTMLElement>(".mobile-im-header");
   if (!header) { mobileQuickMenuOpen = true; rerenderPreservingScroll(); return; }
@@ -13538,7 +13542,7 @@ function openMobileQuickMenuDom(state: ManagerSnapshot): void {
       ev.stopPropagation();
       const targetPid = btn.dataset.quickAddProvider as ProviderId | undefined;
       if (!targetPid) { closeMobileQuickMenu(); return; }
-      closeMobileQuickMenu(() => { void openAddModalForProvider(targetPid); });
+      closeMobileQuickMenu(() => { zvQuickMenuActions?.add(targetPid); });
     });
   });
   menu?.querySelectorAll<HTMLElement>("[data-quick-action]").forEach((btn) => {
@@ -13548,7 +13552,7 @@ function openMobileQuickMenuDom(state: ManagerSnapshot): void {
       closeMobileQuickMenu(() => {
         if (action === "create-group") void openCreateGroupModal(state);
         else if (action === "external") void openExternalAgentsModal();
-        else if (action === "sync") void openSyncModal();
+        else if (action === "sync") zvQuickMenuActions?.sync();
       });
     });
   });
@@ -17980,6 +17984,10 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   // data-toggle-qq-group: event delegation sekali di bootstrap.
 
+  zvQuickMenuActions = {
+    add: (pid) => { void openAddModalForProvider(pid); },
+    sync: () => { void openSyncModal(); },
+  };
   document.querySelector("#mobile-quick-menu-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
     if (mobileQuickMenuOpen) { closeMobileQuickMenu(); return; }
