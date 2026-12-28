@@ -1,0 +1,150 @@
+name: Android Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    name: Tes, Build, dan Rilis APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      NDK_VERSION: 27.2.12479018
+      BUILD_TOOLS: 35.0.0
+      GRADLE_OPTS: -Xmx6g -Dorg.gradle.parallel=true -Dorg.gradle.caching=true -Dorg.gradle.configuration-cache=false
+      CARGO_BUILD_JOBS: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.x"
+          cache-dependency-path: src-tauri/mobile-sing-box/go.sum
+      - name: Install Android SDK dan NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;$BUILD_TOOLS" "ndk;$NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - run: npm ci
+
+      - name: Tes regresi menyeluruh (gagal = tidak rilis)
+        run: |
+          node tests/harness-regression.mjs
+          ./node_modules/.bin/tsc --noEmit
+          node scripts/check-no-chinese.mjs
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Siapkan gen Android (path runner)
+        run: |
+          cp -r src-tauri/gen/android "$RUNNER_TEMP/gen-android-custom"
+          npm run tauri -- android init --ci --skip-targets-install || true
+          # Kembalikan kustomisasi Zevu di atas hasil init; tauri.settings.gradle
+          # hasil init dipertahankan karena berisi path runner yang benar.
+          rsync -a --exclude tauri.settings.gradle --exclude app/build --exclude build \
+            "$RUNNER_TEMP/gen-android-custom/" src-tauri/gen/android/
+          grep -q "account-session/android" src-tauri/gen/android/tauri.settings.gradle
+          node scripts/sync-android-resources.mjs
+
+      - name: Build Rust arm64
+        env:
+          WRY_ANDROID_PACKAGE: id.zevu.app
+        run: |
+          BIN="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$BIN/aarch64-linux-android24-clang"
+          export CXX_aarch64_linux_android="$BIN/aarch64-linux-android24-clang++"
+          export AR_aarch64_linux_android="$BIN/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/aarch64-linux-android24-clang"
+          cargo build --manifest-path src-tauri/Cargo.toml --target aarch64-linux-android --release --lib --features tauri/custom-protocol
+          mkdir -p src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a
+          cp src-tauri/target/aarch64-linux-android/release/libmulti_agent_account_manager_lib.so \
+            src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a/
+
+      - name: Build APK Gradle resmi
+        working-directory: src-tauri/gen/android
+        run: ./gradlew assembleArm64Release -x rustBuildArm64Release --parallel --build-cache
+
+      - name: Tanda tangan rilis dari secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          : "${ANDROID_KEYSTORE_BASE64:?Secret keystore belum diisi}"
+          VERSION=$(jq -r .version src-tauri/tauri.conf.json)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          keystore="$RUNNER_TEMP/zevu-release.keystore"
+          trap 'rm -f "$keystore"' EXIT
+          printf %s "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          unsigned=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          echo "Unsigned: $unsigned"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/zipalign" -f -p 4 "$unsigned" "$RUNNER_TEMP/aligned.apk"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign \
+            --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "Zevu-$VERSION.apk" "$RUNNER_TEMP/aligned.apk"
+
+      - name: Verifikasi APK (paket, versi, signer, ukuran)
+        run: |
+          APK="Zevu-$VERSION.apk"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | tee cert.txt
+          grep -qi "46d8b600ad5e466095562899b5ef6f0fe680a7e4023a915c309e9002f8354520" cert.txt
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt2" dump badging "$APK" | head -n 3 | tee badging.txt
+          grep -q "name='id.zevu.app'" badging.txt
+          grep -q "versionName='$VERSION'" badging.txt
+          ls -la "$APK"
+          sha256sum "$APK"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zevu-android-${{ env.VERSION }}
+          path: Zevu-${{ env.VERSION }}.apk
+          if-no-files-found: error
+
+      - name: GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<EOF
+          ## Zevu $VERSION
+
+          Perbaikan QC 28 Desember 2026:
+
+          - Splash: animasi awal tidak macet lagi sebelum logo Z muncul.
+          - Mention Room Chat: nama tampil bersih satu kali, tidak dobel dan tanpa label teknis.
+          - Geser urutan akun: kartu nempel presisi di jari dan daftar auto-scroll mulus di tepi atas/bawah, enak sampai 100 akun.
+          - Tab Dashboard: tab Semua paling kiri, tab Room Chat hanya berisi Room Chat.
+          - Pindah tab lebih ringan dan enteng di banyak akun, animasi tetap mulus.
+
+          Paket \`id.zevu.app\`, update langsung menimpa versi sebelumnya, akun dan data tetap.
+
+          Dibuat dan diarahkan oleh Nosrath.
+          EOF
+          gh release create "v$VERSION" "Zevu-$VERSION.apk" \
+            --title "Zevu $VERSION" --notes-file notes.md || \
+          gh release upload "v$VERSION" "Zevu-$VERSION.apk" --clobber
