@@ -9959,9 +9959,6 @@ body,
   pointer-events: none;
 }
 
-.wx-mobile .wx-mob-chat-row:active {
-  background: var(--wx-mob-hover);
-}
 
 .wx-mobile .wx-mob-chat-row.active {
   background: var(--wx-mob-active);
@@ -12451,7 +12448,7 @@ button{max-width:100%}
 .wx-mobile .mobile-nav-item.active{background:transparent}
 /* Kilat tekan lembut merata, tanpa riak */
 .wx-mob-chat-row,.account-row,.me-cell,.qq-section-head{position:relative}
-.wx-mob-chat-row:active,.account-row:active,.me-cell:active{background:var(--primary-soft);transition:background-color .1s ease-out}
+.me-cell:active{background:var(--primary-soft);transition:background-color .1s ease-out}
 /* Balon pil polos tanpa ekor, maks 75% */
 .group-bubble,.wx-bubble{border-radius:18px!important;max-width:75%}
 .group-msg,.wx-msg{animation:maam-slide-up .2s var(--ease-out)}
@@ -12738,7 +12735,7 @@ button:active,.btn:active,.mini-btn:active,.ghost-icon-btn:active,
 .wx-mob-chat-row,.account-row{
   transition:transform .2s var(--zevu-ease),background-color .16s var(--zevu-ease);
   -webkit-tap-highlight-color:transparent}
-.wx-mob-chat-row:active,.account-row:active{transform:scale(.988)}
+/* 1.0.67: :active baris DIBUANG -- WebView menahan :active sesudah Activity akun menelan pointerup, efek tertekan nempel sesudah back. Feedback baris sekarang .zv-pressed yang dibersihkan JS. */
 .me-cell:active,.qq-section-head:active,.qq-group-item:active{transform:scale(.985)}
 /* Dock: ikon aktif membal sekali saat tab benar-benar pindah */
 .mobile-nav-icon{transition:transform .22s var(--zevu-spring)}
@@ -12809,7 +12806,7 @@ button:active,.btn:active,.mini-btn:active,.ghost-icon-btn:active,
 /* Premium refine: tekan cepat masuk, membal spring saat lepas */
 button,.btn,.wx-mob-chat-row,.account-row,.me-cell,.wx-chat-filter-pill,.accent-chip{
   transition:transform .24s var(--zevu-spring),background-color .18s var(--zevu-ease),color .18s var(--zevu-ease),border-color .18s var(--zevu-ease),opacity .18s var(--zevu-ease)}
-button:active,.btn:active,.wx-mob-chat-row:active,.account-row:active,.me-cell:active,
+button:active,.btn:active,.me-cell:active,
 .wx-chat-filter-pill:active,.accent-chip:active{transition-duration:.09s}
 
 /* Back panah presisi tengah + petir nyala saja */
@@ -12939,7 +12936,7 @@ button:not(:disabled):active svg,.btn:active svg{transform:scale(.9);transition-
 /* Baris/kartu besar: tekan lembut, lepas settle, tidak lompat */
 .wx-mob-chat-row,.account-row,.me-cell,.qq-section-head,.qq-group-item{
   transition:transform .45s var(--d3-settle),background-color .3s var(--d3-fade)}
-.wx-mob-chat-row:active,.account-row:active{transform:scale(.985);transition-duration:.12s;transition-timing-function:var(--d3-follow)}
+
 .me-cell:active,.qq-section-head:active,.qq-group-item:active{transform:scale(.982);transition-duration:.12s;transition-timing-function:var(--d3-follow)}
 /* Dock: pill aktif meluncur lead/trail + ikon pop, hanya saat tab pindah */
 .mobile-nav-item::before{transition:opacity .3s var(--d3-fade),transform .5s var(--d3-settle)}
@@ -13372,10 +13369,6 @@ html[data-theme="dark"] .wx-mobile .qq-ext-item{
   box-shadow:0 10px 28px rgba(0,0,0,.4)}
 .wx-mobile .wx-mob-chat-row{margin:0 12px 9px;border-radius:22px}
 .wx-mobile .wx-mob-chat-row + .wx-mob-chat-row::after{display:none}
-html[data-theme="light"] .wx-mobile .wx-mob-chat-row:active,
-html[data-theme="light"] .wx-mobile .account-row:active{background:rgba(255,255,255,.9)!important}
-html[data-theme="dark"] .wx-mobile .wx-mob-chat-row:active,
-html[data-theme="dark"] .wx-mobile .account-row:active{background:rgba(30,34,40,.85)!important}
 /* pencarian, pil filter, dock semi-transparan */
 html[data-theme="light"] .wx-mobile .wx-mob-search-bar,
 html[data-theme="light"] .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill:not(.active),
@@ -15309,3 +15302,5 @@ html[data-theme="dark"] .group-chat-header>.chat-search-bar{background:var(--sur
    ganti tab padat utuh seketika, menutup langsung hilang. */
 .modal-card{animation:none}
 .knowledge-tab-body{will-change:auto}
+
+.qq-section-body.zv-acc-hidden{display:none!important}

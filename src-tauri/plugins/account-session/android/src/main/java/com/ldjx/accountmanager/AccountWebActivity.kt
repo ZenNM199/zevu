@@ -1413,18 +1413,20 @@ class AccountWebActivity : AppCompatActivity() {
                   ['aria-label', 'title'].forEach(function (nama) {
                     var v = el.getAttribute && el.getAttribute(nama);
                     if (!v) return;
-                    var baru = v.replace(/Kontrol\s+browser/i, 'Kontrol')
-                      .replace(/Control\s+browser/i, 'Control');
+                    var baru = v.replace(/Kontrol\s+browser/i, 'Ambil Alih')
+                      .replace(/Control\s+browser/i, 'Take Control')
+                      .replace(/^Kontrol$/i, 'Ambil Alih')
+                      .replace(/^Control$/i, 'Take Control');
                     if (baru !== v) el.setAttribute(nama, baru);
                   });
                   var simpul = simpulTeks(el);
                   var kena = false;
                   simpul.forEach(function (n) {
                     if (/Kontrol\s+browser/i.test(n.nodeValue)) {
-                      n.nodeValue = n.nodeValue.replace(/Kontrol\s+browser/i, 'Kontrol');
+                      n.nodeValue = n.nodeValue.replace(/Kontrol\s+browser/i, 'Ambil Alih').replace(/^\s*Kontrol\s*$/i, 'Ambil Alih');
                       kena = true;
                     } else if (/Control\s+browser/i.test(n.nodeValue)) {
-                      n.nodeValue = n.nodeValue.replace(/Control\s+browser/i, 'Control');
+                      n.nodeValue = n.nodeValue.replace(/Control\s+browser/i, 'Take Control').replace(/^\s*Control\s*$/i, 'Take Control');
                       kena = true;
                     }
                   });
@@ -1435,7 +1437,7 @@ class AccountWebActivity : AppCompatActivity() {
                   var gabungan = simpul.map(function (n) { return n.nodeValue; }).join('');
                   var cocok = gabungan.match(/(Kontrol|Control)\s+browser/i);
                   if (!cocok) return;
-                  var ganti = /control/i.test(cocok[1]) ? 'Control' : 'Kontrol';
+                  var ganti = /control/i.test(cocok[1]) ? 'Take Control' : 'Ambil Alih';
                   var mulai = cocok.index, selesai = mulai + cocok[0].length;
                   var posisi = 0;
                   simpul.forEach(function (n) {
@@ -1515,7 +1517,7 @@ class AccountWebActivity : AppCompatActivity() {
                       else if (/(^|[^A-Za-z])(Hentikan|Stop)([^A-Za-z]|$)/i.test(s)
                           && skorH === null) skorH = 2;
                       if (/(Kontrol|Control)\s+browser/i.test(s)) skorK = 0;
-                      else if (/^(Kontrol|Control)$/i.test(s) && skorK === null) skorK = 1;
+                      else if (/^(Ambil Alih|Serahkan Kembali|Take Control|Release Control|Kontrol|Control)$/i.test(s) && skorK === null) skorK = 1;
                     });
                     if (skorH !== null) calonH.push({ el: el, skor: skorH });
                     if (skorK !== null) calonK.push({ el: el, skor: skorK });
@@ -1843,7 +1845,7 @@ class AccountWebActivity : AppCompatActivity() {
                     if (kepala && (kepalaIsiJudul || kepalaIsiStatus
                         || (!blokJudul && !blokStatus))) {
                       // Satu kepala: urutan flex yang membuat dua baris.
-                      rapikanBaris(kepala, '8px 12px 6px');
+                      rapikanBaris(kepala, '4px 12px 2px');
                       pasang(kepala, [['order', '1']]);
                       if (pakaiGrid) pasang(kepala,
                         [['grid-row', '1'], ['grid-column', '1 / -1']]);
@@ -1872,7 +1874,7 @@ class AccountWebActivity : AppCompatActivity() {
                     } else {
                       // Blok judul/status terpisah dari baris tombol.
                       if (blokJudul && blokJudul !== kartu) {
-                        rapikanBaris(blokJudul, '8px 12px 2px');
+                        rapikanBaris(blokJudul, '4px 12px 0');
                         pasang(blokJudul, [['order', '1'],
                           ['align-items', 'baseline']]);
                         if (pakaiGrid) pasang(blokJudul, [['grid-row', '1'],
@@ -1885,27 +1887,27 @@ class AccountWebActivity : AppCompatActivity() {
                       }
                       if (blokStatus && blokStatus !== blokJudul
                           && blokStatus !== kartu) {
-                        rapikanBaris(blokStatus, judul ? '0 12px 2px' : '8px 12px 2px');
+                        rapikanBaris(blokStatus, judul ? '0 12px 0' : '4px 12px 0');
                         pasang(blokStatus, [['order', '2']]);
                         if (pakaiGrid) pasang(blokStatus,
                           [['grid-row', '1'], ['grid-column', '3 / -1']]);
                         rantaiDalam(blokStatus, status, judul);
                       }
                       if (kepala) {
-                        rapikanBaris(kepala, '4px 12px 8px');
+                        rapikanBaris(kepala, '2px 12px 4px');
                         pasang(kepala, [['order', '3']]);
                       } else {
                         // Tombol beda blok: tiap blok baris rapat;
                         // di grid keduanya sebaris (baris 2).
                         if (blokHenti && blokHenti !== kartu) {
-                          rapikanBaris(blokHenti, '4px 4px 8px 12px');
+                          rapikanBaris(blokHenti, '2px 4px 4px 12px');
                           pasang(blokHenti, [['order', '3'], ['width', 'auto']]);
                           if (pakaiGrid) pasang(blokHenti,
                             [['grid-row', '2'], ['grid-column', '1']]);
                         }
                         if (blokKontrol && blokKontrol !== kartu
                             && blokKontrol !== blokHenti) {
-                          rapikanBaris(blokKontrol, '4px 12px 8px 4px');
+                          rapikanBaris(blokKontrol, '2px 12px 4px 4px');
                           pasang(blokKontrol, [['order', '3'],
                             ['width', pakaiGrid ? '100%' : 'auto']]);
                           if (pakaiGrid) pasang(blokKontrol,
@@ -1932,10 +1934,10 @@ class AccountWebActivity : AppCompatActivity() {
                   try {
                     var wadahAksi = kepala || blokKontrol || blokHenti;
                     var urutan = [];
-                    if (henti) urutan.push({ b: henti, padding: '8px 10px' });
-                    if (kontrol) urutan.push({ b: kontrol, padding: '8px 18px' });
+                    if (henti) urutan.push({ b: henti, padding: '6px 10px' });
+                    if (kontrol) urutan.push({ b: kontrol, padding: '6px 16px' });
                     lain.forEach(function (b) {
-                      urutan.push({ b: b, padding: '8px 10px', lain: true });
+                      urutan.push({ b: b, padding: '6px 10px', lain: true });
                     });
                     var dasarUrutan = (kepala && ((judul && kepala.contains(judul))
                       || (status && kepala.contains(status)))) ? 3 : 1;
@@ -1948,7 +1950,7 @@ class AccountWebActivity : AppCompatActivity() {
                     var kananSudah = false, lainKe = 0;
                     urutan.forEach(function (item, idx) {
                       var gaya = [['flex', '0 0 auto'], ['margin', '0'],
-                        ['min-height', '36px'], ['min-width', '36px'],
+                        ['min-height', '32px'], ['min-width', '36px'],
                         ['font-size', '14px'], ['line-height', '1.2'],
                         ['white-space', 'nowrap'], ['padding', item.padding],
                         ['order', String(dasarUrutan + idx)]];
@@ -2028,7 +2030,7 @@ class AccountWebActivity : AppCompatActivity() {
                       pasang(bagian, [['display', 'flex'],
                         ['align-items', 'center'], ['gap', '6px'],
                         ['flex', '0 0 auto'], ['width', '100%'],
-                        ['margin', '0'], ['padding', '4px 12px'],
+                        ['margin', '0'], ['padding', '2px 12px'],
                         ['border', '0'], ['background-color', 'transparent'],
                         ['box-sizing', 'border-box'], ['order', '4'],
                         ['overflow-x', 'auto'], ['overflow-y', 'hidden']]);

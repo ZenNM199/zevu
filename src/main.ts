@@ -10022,11 +10022,11 @@ function zvPressedTarget(t: HTMLElement | null): HTMLElement | null {
   if (ketik) return null;
   const el = t.closest<HTMLElement>(ZV_PRESSED_SELECTOR);
   if (el) {
-    // Baris daftar sendiri bukan target pressed; tombol di dalamnya iya.
-    if (el.matches(ZV_ROW_SELECTOR)) return null;
+    if (el.matches(ZV_ROW_SELECTOR)) return el;
     return (el as HTMLButtonElement).disabled ? null : el;
   }
-  if (t.closest(ZV_ROW_SELECTOR)) return null;
+  const baris = t.closest<HTMLElement>(ZV_ROW_SELECTOR);
+  if (baris) return baris;
   // Cadangan universal: elemen cursor:pointer lain (div/span
   // ber-handler tanpa kelas dikenal, termasuk yang dipancing/
   // semi-sembunyi) tetap dapat feedback, asal bukan permukaan
@@ -10048,6 +10048,16 @@ function zvPressedClear(pointerId?: number): void {
   if (pointerId === undefined) {
     zvPressedByPointer.forEach(({ el }) => el.classList.remove("zv-pressed"));
     zvPressedByPointer.clear();
+    /* 1.0.67 akar nempel: yang nempel di HP bukan cuma
+       .zv-pressed -- .zv-busy (pulse opacity) dan :active CSS
+       baris ikut tertinggal karena Activity akun menelan
+       pointerup DAN render morph mempertahankan kelas lama.
+       Bersihkan SEMUA sisa visual ketuk dari DOM, bukan cuma
+       yang tercatat di map. */
+    document.querySelectorAll<HTMLElement>(".zv-pressed, .zv-busy").forEach((el) => {
+      el.classList.remove("zv-pressed", "zv-busy");
+      el.removeAttribute("aria-busy");
+    });
     return;
   }
   const rec = zvPressedByPointer.get(pointerId);
@@ -10079,13 +10089,14 @@ window.addEventListener("blur", () => zvPressedClear());
 /* 1.0.66: pindah ke Activity akun menelan pointerup, efek
    tertekan nempel sesudah back. Bersihkan saat halaman
    disembunyikan/ditampilkan lagi/fokus kembali/klik selesai. */
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") zvPressedClear();
-});
+document.addEventListener("visibilitychange", () => zvPressedClear());
 window.addEventListener("pageshow", () => zvPressedClear());
+window.addEventListener("pagehide", () => zvPressedClear());
 window.addEventListener("focus", () => zvPressedClear());
 document.addEventListener("click", () => {
-  window.setTimeout(() => zvPressedClear(), 0);
+  document.querySelectorAll<HTMLElement>(".zv-pressed").forEach((el) =>
+    el.classList.remove("zv-pressed"));
+  zvPressedByPointer.clear();
 }, true);
 /* Keyboard (10 site keydown inventaris): Enter/Spasi di kontrol
    dapat state tertekan yang sama, lepas saat keyup. */
@@ -14800,10 +14811,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
         <span class="qq-section-count">${filteredGroups.length}</span>
         <button id="create-group-btn" class="qq-head-add-btn" type="button" title="${tHtml("create_group_chat")}" aria-label="${tHtml("create_group_chat")}">${ICON_PLUS}</button>
       </div>
-      ${
-        groupsCollapsed
-          ? ""
-          : `<div class="qq-section-body">
+      ${`<div class="qq-section-body${groupsCollapsed ? " zv-acc-hidden" : ""}">
               ${
                 filteredGroups.length === 0
                   ? `<div class="qq-empty-hint">${query ? t("no_matching_group_chats") : t("no_groups_yet_tap_to_create_one")}</div>`
@@ -14899,10 +14907,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
             ` : ""}
             <button class="qq-head-add-btn" data-quick-add-provider="${escapeHtml(p.id)}" type="button" title="${tHtml("add_account", escapeHtml(localizeProviderShortName(p)))}" aria-label="${tHtml("add_account_34374b")}">${ICON_PLUS}</button>
           </div>
-          ${
-            collapsed
-              ? ""
-              : `<div class="qq-section-body">
+          ${`<div class="qq-section-body${collapsed ? " zv-acc-hidden" : ""}">
                   ${
                     filteredAccs.length === 0
                       ? `<div class="qq-empty-hint">${tHtml("no_accounts_yet_tap_to_add_one")}</div>`
@@ -14947,7 +14952,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
             <span class="qq-section-count">0</span>
             <button class="qq-head-add-btn" data-add-preset-site="${x.presetIdx}" type="button" aria-label="${escapeHtml(t("zv_add_named", x.name))}">${ICON_PLUS}</button>
           </div>
-          ${collapsed ? "" : `<div class="qq-section-body"><div class="qq-empty-hint">${escapeHtml(t("zv_preset_empty"))}</div></div>`}
+          <div class="qq-section-body${collapsed ? " zv-acc-hidden" : ""}"><div class="qq-empty-hint">${escapeHtml(t("zv_preset_empty"))}</div></div>
         </div>`;
     })
     .join("");
@@ -27267,28 +27272,30 @@ async function bootstrap(): Promise<void> {
       const sedangCari = mobileTab === "contacts" && Boolean(mobileContactQuery.trim());
       // Keadaan yang KELIHATAN yang menentukan, bukan simpanan:
       // hasil cari bisa terbuka walau simpanannya tertutup.
-      const wasCollapsed = !head.parentElement?.querySelector(".qq-section-body");
-      const applyGroup = () => {
-        if (sedangCari) {
-          if (wasCollapsed) zvCariTertutup.delete(groupKey);
-          else zvCariTertutup.add(groupKey);
-        } else {
-          if (wasCollapsed) mobileCollapsedGroups.delete(groupKey);
-          else mobileCollapsedGroups.add(groupKey);
-          saveCollapsedMobileGroups();
-        }
-        zvAccordionRender = true;
-        // Ketukan Owner tidak antre penahan animasi/latar: membuka
-        // tetap beranimasi sama, cuma mulai saat itu juga.
-        try { zvUrgent(() => rerenderPreservingScroll()); } finally { zvAccordionRender = false; }
-        if (wasCollapsed) {
-          const h2 = document.querySelector<HTMLElement>(
-            `[data-toggle-qq-group="${CSS.escape(groupKey)}"]`);
-          zvAccOpen(h2?.parentElement?.querySelector<HTMLElement>(".qq-section-body") ?? null);
-        }
-      };
-      if (wasCollapsed) applyGroup();
-      else zvAccClose(head.parentElement?.querySelector<HTMLElement>(".qq-section-body") ?? null, applyGroup);
+      /* 1.0.67 akar jeda grup: badan grup sekarang SELALU di DOM
+         (tersembunyi saat tertutup), ketuk cuma membalik kelas +
+         animasi tinggi yang sama. Render penuh aplikasi sebelum
+         kartu keluar DIBUANG -- begitu ketuk langsung muncul,
+         100+ akun pun nol bangun ulang daftar. */
+      const body = head.parentElement?.querySelector<HTMLElement>(".qq-section-body") ?? null;
+      const wasCollapsed = !body || body.classList.contains("zv-acc-hidden");
+      if (sedangCari) {
+        if (wasCollapsed) zvCariTertutup.delete(groupKey);
+        else zvCariTertutup.add(groupKey);
+      } else {
+        if (wasCollapsed) mobileCollapsedGroups.delete(groupKey);
+        else mobileCollapsedGroups.add(groupKey);
+        saveCollapsedMobileGroups();
+      }
+      head.querySelector(".qq-chevron")?.classList.toggle("collapsed", !wasCollapsed);
+      if (!body) { zvUrgent(() => rerenderPreservingScroll()); return; }
+      if (wasCollapsed) {
+        body.classList.remove("zv-acc-hidden");
+        zvAccOpen(body);
+      } else {
+        zvBatalkanTinggi(body);
+        body.classList.add("zv-acc-hidden");
+      }
     }
   });
   // Tap centang di modal mana pun: tandai event-nya supaya render()

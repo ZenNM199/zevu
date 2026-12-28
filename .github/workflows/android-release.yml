@@ -162,11 +162,10 @@ jobs:
 
           Saya bereskan hasil QC saya sendiri, akarnya dibuang bukan ditimpa:
 
-          - Animasi awalan AI Space kembali utuh mulus, aplikasi memuat di belakangnya jadi tidak ada menunggu tambahan.
-          - Masuk Room Chat seketika: 80 pesan terakhir tampil duluan, riwayat lama dimuat bertahap saat scroll ke atas.
-          - Masuk dan keluar akun seketika, efek tertekan kartu tidak nempel lagi sesudah kembali.
-          - Pratinjau browser: tombol Kontrol tetap pendek, sisa layar diisi warna kartu jadi pembatas hitam hilang tanpa memotong atau melarin gambar, ketukan tetap presisi.
-          - Yang sudah normal dan bagus tidak diubah: WireGuard, SOCKS5, HTTP, SSH, VPS, Cek IP, mention Bella 1 dan Bella 2, foto Room Chat, dan kirim pesan seketika tetap jalan.
+          - Efek tertekan kartu akun tidak nempel lagi sesudah kembali, semua akun.
+          - Ketuk grup Account langsung muncul seketika, semua grup termasuk Room Chat, tetap mulus sampai 100 akun lebih.
+          - Kepala pratinjau browser rapat presisi, ruang kosong dibuang jadi halaman web naik lebih tinggi. Tombolnya Ambil Alih dan Serahkan Kembali.
+          - Yang sudah normal dan bagus tidak diubah: animasi awalan AI Space, masuk Room Chat, WireGuard, SOCKS5, HTTP, SSH, VPS, Cek IP, mention Bella 1 dan Bella 2, foto Room Chat, dan kirim pesan seketika tetap jalan.
 
           Paket \`id.zevu.app\`, update langsung menimpa versi sebelumnya, akun dan data tetap.
 

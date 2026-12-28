@@ -206,8 +206,8 @@ const gaya = (e, nama) => e.style.getPropertyValue(nama);
 // Pemeriksaan bersama semua varian.
 function periksaUmum(nama, ctx) {
   const { kontrol, kartu, wadah, letterbox, canvas, input, sebelum, document } = ctx;
-  ok(`${nama}: teks jadi Kontrol`, kontrol.textContent.replace(/\s+/g, " ").trim() === "Kontrol"
-    || kontrol.getAttribute("aria-label") === "Kontrol");
+  ok(`${nama}: teks jadi Ambil Alih`, kontrol.textContent.replace(/\s+/g, " ").trim() === "Ambil Alih"
+    || kontrol.getAttribute("aria-label") === "Ambil Alih");
   ok(`${nama}: kartu full layar (height 760px)`, gaya(kartu, "height") === "760px");
   ok(`${nama}: kartu margin/padding nol`,
     gaya(kartu, "margin") === "0" && gaya(kartu, "padding") === "0");
@@ -261,10 +261,10 @@ function varianOwner(script) {
   periksaUmum("v0 video Owner", v);
   ok("v0: judul Title Case Sesi Browser", v.judul.textContent === "Sesi Browser");
   ok("v0: blok judul rapat (luar 8/12/2, dalam nol)",
-    gaya(v.kepala, "padding") === "8px 12px 2px"
+    gaya(v.kepala, "padding") === "4px 12px 0"
     && gaya(v.blokJudul, "padding") === "0"
     && gaya(v.blokJudul, "margin") === "0");
-  ok("v0: baris aksi rapat", gaya(v.barisAksi, "padding") === "4px 12px 8px");
+  ok("v0: baris aksi rapat", gaya(v.barisAksi, "padding") === "2px 12px 4px");
   ok("v0: tutup terdorong kanan", gaya(v.tutup, "margin-left") === "auto");
   ok("v0: urutan Hentikan < Kontrol < tutup",
     Number(gaya(v.henti, "order")) < Number(gaya(v.kontrol, "order"))
@@ -324,7 +324,7 @@ function varianKartuUtuh(script) {
     canvas, input, sebelum, document });
   ok("v2: kepala flex wrap rapat", gaya(kepala, "display") === "flex"
     && gaya(kepala, "flex-wrap") === "wrap"
-    && gaya(kepala, "padding") === "8px 12px 6px");
+    && gaya(kepala, "padding") === "4px 12px 2px");
   ok("v2: blok judul baris 1 penuh", gaya(blokJudul, "order") === "1"
     && gaya(blokJudul, "flex") === "1 1 100%");
   ok("v2: pembungkus tombol baris 2",
@@ -356,7 +356,7 @@ for (const [nama, isiKontrol] of [
   if (nama.startsWith("v3c")) {
     ok(`${nama}: frasa Kontrol browser hilang`,
       !/Kontrol\s+browser/i.test(kontrol.textContent)
-      && /Kontrol/.test(kontrol.textContent));
+      && /Ambil Alih/.test(kontrol.textContent));
     ok(`${nama}: kartu full layar`, gaya(kartu, "height") === "760px");
     ok(`${nama}: wadah isi sisa`, gaya(wadah, "flex") === "1 1 auto");
     ok(`${nama}: kanvas utuh`, canvas.style.cssText === "width: 390px;");
@@ -364,9 +364,9 @@ for (const [nama, isiKontrol] of [
     periksaUmum(nama, { kontrol, kartu, wadah, letterbox, canvas, input,
       sebelum, document });
   }
-  ok(`${nama}: header rapat`, gaya(kepala, "padding") === "8px 12px 2px"
+  ok(`${nama}: header rapat`, gaya(kepala, "padding") === "4px 12px 0"
     && gaya(blokJudul, "padding") === "0"
-    && gaya(barisAksi, "padding") === "4px 12px 8px");
+    && gaya(barisAksi, "padding") === "2px 12px 4px");
 }
 
 // Varian 4: status tanpa judul pola lama (judul = nama situs,
@@ -388,7 +388,7 @@ for (const [nama, isiKontrol] of [
   periksaUmum("v4 status tanpa judul lama", { kontrol, kartu, wadah,
     letterbox, canvas, input, sebelum, document });
   ok("v4: status dikenali & dirapatkan", gaya(status, "font-size") === "13px");
-  ok("v4: baris aksi rapat", gaya(barisAksi, "padding") === "4px 12px 8px");
+  ok("v4: baris aksi rapat", gaya(barisAksi, "padding") === "2px 12px 4px");
   ok("v4: tutup kanan", gaya(tutup, "margin-left") === "auto");
 }
 
@@ -407,7 +407,7 @@ for (const [nama, isiKontrol] of [
   jalankan(scriptBaru, document);
   periksaUmum("v5 aria-label saja", { kontrol, kartu, wadah, letterbox,
     canvas, input, sebelum, document });
-  ok("v5: aria-label jadi Kontrol", kontrol.getAttribute("aria-label") === "Kontrol");
+  ok("v5: aria-label jadi Ambil Alih", kontrol.getAttribute("aria-label") === "Ambil Alih");
 }
 
 // Varian 6: satu kepala utuh judul+status+tombol seinduk langsung.
@@ -448,7 +448,7 @@ for (const [nama, isiKontrol] of [
   const ctx = jalankan(scriptBaru, document);
   ok("v7: terpasang dulu", gaya(kartu, "height") === "760px");
   ctx.__zevuSesiBrowser();
-  ok("v7: pindai ulang idempoten", kontrol.textContent.trim() === "Kontrol"
+  ok("v7: pindai ulang idempoten", kontrol.textContent.trim() === "Ambil Alih"
     && gaya(kartu, "height") === "760px");
   document.body.simpulAnak = [];
   ctx.__zevuSesiBrowser();
@@ -475,8 +475,8 @@ for (const [nama, isiKontrol] of [
     [kepala, wadah]);
   const document = buatDokumen([kartu]);
   jalankan(scriptBaru, document);
-  ok("v8 kartu kecil: teks jadi Kontrol",
-    kontrol.textContent.trim() === "Kontrol");
+  ok("v8 kartu kecil: teks jadi Ambil Alih",
+    kontrol.textContent.trim() === "Ambil Alih");
   ok("v8 kartu kecil: NOL layout (style semua persis asli)",
     kartu.style.cssText === "margin: 8px;"
     && kepala.style.cssText === ""
@@ -509,8 +509,8 @@ for (const [nama, isiKontrol] of [
   const document = buatDokumen([el("div", R(390, 800, 0), [kartu])]);
   const sebelum = hitungSimpul(document.documentElement);
   jalankan(scriptBaru, document);
-  ok("v9 melayang kecil: teks jadi Kontrol",
-    kontrol.textContent.trim() === "Kontrol");
+  ok("v9 melayang kecil: teks jadi Ambil Alih",
+    kontrol.textContent.trim() === "Ambil Alih");
   ok("v9 melayang kecil: NOL layout, persis asli Muse",
     kartu.style.cssText === "border-radius: 16px; margin: 12px;"
     && kepala.style.cssText === "padding: 10px;"
@@ -539,8 +539,8 @@ for (const [nama, isiKontrol] of [
     [kepala, wadah]);
   const document = buatDokumen([kartu]);
   jalankan(scriptBaru, document);
-  ok("v10 permukaan kecil: teks jadi Kontrol",
-    kontrol.textContent.trim() === "Kontrol");
+  ok("v10 permukaan kecil: teks jadi Ambil Alih",
+    kontrol.textContent.trim() === "Ambil Alih");
   ok("v10 permukaan kecil: NOL layout",
     kartu.style.cssText === "margin: 0 8px;" && kepala.style.cssText === ""
     && wadah.style.cssText === "" && kontrol.style.cssText === "");
