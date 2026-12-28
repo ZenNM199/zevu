@@ -1,4 +1,4 @@
-/* 1.0.65: splash dilepas sinkron dari main.ts sesudah paint pertama
-   aplikasi (satu rAF), langsung hilang tanpa fade. Penahan minimum +
-   polling + fade lama dibuang (akar splash nempel). Animasi
-   logo/ZEVU/AI Space di splash.css tidak berubah. */
+/* 1.0.66: catat awal animasi; main.ts melepas splash sesudah
+   animasi AI Space selesai (2,85 dtk) DAN aplikasi siap,
+   mana yang belakangan. Animasi utuh persis asli. */
+window.__zvspT0 = performance.now();

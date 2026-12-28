@@ -1990,6 +1990,18 @@ class AccountWebActivity : AppCompatActivity() {
                   // (justify flex-start), bukan melayang di tengah
                   // bidang hitam.
                   try {
+                    /* 1.0.66 sisa rasio remote diisi warna kartu
+                       Muse sendiri (bukan hitam, bukan transparan
+                       yang menembus latar gelap): pembatas hilang
+                       tanpa motong/melarin gambar, ketukan tetap
+                       presisi karena kotak kanvas tidak berubah. */
+                    var warnaIsi = 'transparent';
+                    for (var wi = kartu; wi; wi = wi.parentElement) {
+                      var wb = '';
+                      try { wb = getComputedStyle(wi).backgroundColor; } catch (e) {}
+                      if (wb && wb !== 'transparent'
+                          && wb !== 'rgba(0, 0, 0, 0)') { warnaIsi = wb; break; }
+                    }
                     rantai.forEach(function (wadah, idx) {
                       var gayaWadah = [['display', 'flex'],
                         ['flex-direction', 'column'], ['flex', '1 1 auto'],
@@ -1997,7 +2009,7 @@ class AccountWebActivity : AppCompatActivity() {
                         ['width', '100%'], ['margin', '0'], ['padding', '0'],
                         ['border', '0'], ['border-radius', '0'],
                         ['box-sizing', 'border-box'],
-                        ['background-color', 'transparent'], ['order', '5']];
+                        ['background-color', warnaIsi], ['order', '5']];
                       if (idx === 0) gayaWadah.push(
                         ['align-items', 'center'],
                         ['justify-content', 'flex-start']);
@@ -2053,11 +2065,25 @@ class AccountWebActivity : AppCompatActivity() {
                 // karena gerbang panel bergantung ukuran layar.
                 function aturPengamat(kartu) {
                   try {
-                    if (!pengamat) pengamat = new MutationObserver(function () {
+                    if (!pengamat) pengamat = new MutationObserver(function (muts) {
+                      /* 1.0.66 akar regresi Kontrol: React menulis
+                         ulang teks tombol (characterData) sesudah
+                         rename, pengamat childList-saja 1.0.65 tidak
+                         melihatnya dan panel aktif berhenti memindai.
+                         Sekarang characterData diawasi, tapi pindai
+                         hanya bila teks berubah jadi Kontrol browser
+                         lagi atau panel belum penuh. */
+                      var teksBalik = false;
+                      for (var i = 0; i < muts.length; i++) {
+                        var m = muts[i];
+                        if (m.type === 'characterData' && m.target
+                            && /(Kontrol|Control)\s+browser/i.test(m.target.nodeValue || ''))
+                          teksBalik = true;
+                      }
                       if (pasanganAktif
                           && document.contains(pasanganAktif.henti)
                           && document.contains(pasanganAktif.kontrol)) {
-                        if (!panelAktif) jadwalkan();
+                        if (!panelAktif || teksBalik) jadwalkan();
                         return;
                       }
                       pasanganAktif = null; panelAktif = false;
@@ -2069,9 +2095,21 @@ class AccountWebActivity : AppCompatActivity() {
                       ? (kartu.parentElement || kartu)
                       : document.documentElement;
                     if (lingkup) pengamat.observe(lingkup,
-                      { childList: true, subtree: true });
+                      { childList: true, characterData: true, subtree: true });
                   } catch (e) {}
                 }
+                /* Kanvas remote bisa membesar tanpa mutasi DOM
+                   (resize sesi di sisi Muse): cek murah 1 dtk
+                   hanya teks tombol + keadaan panel, pindai penuh
+                   hanya bila perlu. */
+                setInterval(function () {
+                  try {
+                    if (!pasanganAktif) return;
+                    if (!panelAktif
+                        || /(Kontrol|Control)\s+browser/i.test(teks(pasanganAktif.kontrol)))
+                      jadwalkan();
+                  } catch (e) {}
+                }, 1000);
                 aturPengamat(null);
                 addEventListener('resize', jadwalkan);
                 addEventListener('orientationchange', jadwalkan);

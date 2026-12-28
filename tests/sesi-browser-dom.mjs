@@ -578,11 +578,10 @@ for (const [nama, isiKontrol] of [
   ok(`v11: padding-right header sebesar X (kepala=${gaya(kepala,"padding-right")} blokJudul=${gaya(blokJudul,"padding-right")})`,
     gaya(kepala, "padding-right") === "60px");
   ok("v11: judul min-width 0", gaya(judul, "min-width") === "0");
-  ok("v11: pengamat childList saja, tanpa characterData/interval",
-    ctx.__intervalCalls === 0
-    && ctx.__observerOptions.length > 0
+  ok("v11: pengamat characterData jaga rename Kontrol (1.0.66)",
+    ctx.__observerOptions.length > 0
     && ctx.__observerOptions.every((o) => o.childList === true
-      && !o.characterData));
+      && o.characterData === true));
 }
 
 // Info pembanding: script lama dari git HEAD (kalau masih versi lama)

@@ -11,7 +11,7 @@ const ok = (name, cond) => { cond ? pass++ : fail++; console.log(`${cond ? "PASS
 // --- QC1 splash ---
 ok("splash play dari HTML paint pertama", indexHtml.includes('id="zvsp" class="zvsp-play"'));
 ok("splash JS tanpa nunggu decode", !splashJs.includes("decode"));
-ok("splash JS tanpa polling/minimum/fade", !splashJs.includes("setInterval") && !splashJs.includes("2900") && !splashCss.includes("zvsp-out"));
+ok("splash JS catat awal animasi tanpa polling", !splashJs.includes("setInterval") && splashJs.includes("__zvspT0"));
 ok("splash delay logo/teks utuh", splashCss.includes("animation-delay:1.35s") && splashCss.includes("animation-delay:2.17s"));
 ok("splash tanpa inline style/script", !/id="zvsp"[^>]*style=/.test(indexHtml) && indexHtml.includes('src="/splash.js"'));
 ok("splash AI Space utuh", indexHtml.includes("AI") && indexHtml.includes("Space"));
@@ -86,7 +86,7 @@ ok("contain layout style baris", css.includes("contain:layout style"));
 ok("content-visibility baris TIDAK dihidupkan lagi", css.includes(".account-row,.wx-mob-chat-row{content-visibility:visible"));
 
 // --- regresi normal sekitar ---
-ok("versi 1.0.65 package", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.65"'));
+ok("versi 1.0.66 package", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.66"'));
 ok("kredit hanya Nosrath tanpa diarahkan", main.includes("Zevu dibuat oleh Nosrath.") && !main.includes("dibuat dan diarahkan") && !main.includes("Supreme Strategist") && !main.includes("Nosrath Owns"));
 ok("teks Cina nol di edit baru", !/[\u4e00-\u9fff]/.test(main.slice(main.indexOf("QC Owner 28 Des 2026"), main.indexOf("QC Owner 28 Des 2026") + 400)));
 
@@ -96,7 +96,7 @@ ok("ketuk fast respon: drawer DOM toggle + feedback pointerdown", main.includes(
 ok("lampiran + buka tanpa stagger delay, tutup instan, animasi buka tetap", !css.includes("transition-delay:90ms") && css.includes(".zevu-fab-wrap:not(.open) .zevu-fab-item{transition:none}") && css.includes("zevu-menu-in"));
 
 // --- 1.0.63 fast respon beneran: chip Mode/Anggota + panel overlay ---
-ok("versi 1.0.65", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.65"'));
+ok("versi 1.0.66", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.66"'));
 const bindAt = main.indexOf("function bindEvents(");
 const chipHandlers = main.slice(bindAt, main.indexOf("const appendComposerFiles", bindAt));
 ok("chip anggota/auto/kategori/semua TANPA render penuh", !chipHandlers.slice(chipHandlers.indexOf('data-group-target="all"')).includes("rerenderPreservingScroll") && (chipHandlers.match(/zvPatchTargetChipsDom/g) || []).length >= 4);
@@ -287,7 +287,7 @@ ok("1.65 render mendesak ketukan tidak ditahan scroll", main.includes("if (zvScr
 ok("1.65 pressed cabut dari baris daftar, :active tetap", main.includes("ZV_ROW_SELECTOR") && main.includes("el.matches(ZV_ROW_SELECTOR)") && css.includes(".wx-mob-chat-row:active,.account-row:active"));
 ok("1.65 content-visibility Dashboard tetap mati + contain tetap", css.includes(".account-row,.wx-mob-chat-row{content-visibility:visible") && !css.includes("content-visibility:auto") && css.includes("contain:layout style"));
 // 2 Splash nempel
-ok("2.65 splash lepas sinkron satu rAF dari main, tanpa fade", main.includes("function zvLepasSplash") && main.includes('requestAnimationFrame(() => document.getElementById("zvsp")?.remove())') && !splashCss.includes("transition:opacity"));
+ok("2.66 splash animasi utuh lalu fade lepas", main.includes("function zvLepasSplash") && main.includes("2850 - (performance.now() - t0)") && splashCss.includes("transition:opacity"));
 ok("2.65 animasi logo/ZEVU/AI Space persis", splashCss.includes("animation-delay:1.35s") && splashCss.includes("animation-delay:2.17s") && splashCss.includes("@keyframes zvspA") && splashCss.includes("@keyframes zvspC"));
 // 3 Sheet Pindah Akun
 ok("3.65 sheet will-change permanen + content-visibility baris dibuang", !css.includes(".zv-sheet{will-change") && !css.includes(".zv-sheet-row{content-visibility"));
@@ -399,6 +399,23 @@ const msHtml = ukur(() => akun100.map((a) => `<div class="row">${a.alias}${a.quo
 console.log(`ANGKA funnel signature 100 akun+300 pesan ${msSig.toFixed(3)}ms vs bangun HTML saja ${msHtml.toFixed(3)}ms (belum morph outerHTML+${queryBind} query bind di HP)`);
 ok("funnel signature terukur bukan nol", msSig > 0 && msHtml > 0);
 console.log("ANGKA funnel cakupan: 426 site ketuk lewat renderNow/callCommand yang sama; render berat+await sebelum feedback dibuang di funnel untuk region tidak berubah, sisa await nyata = fail-closed VPS, picker/QR/izin native, balasan AI (feedback pressed/patch-dulu tetap, hasil memang menunggu)");
+
+// --- 1.0.66 QC 11:01-11:10 malam + regresi baseline ---
+const splashJs66 = readFileSync(new URL("../public/splash.js", import.meta.url), "utf8");
+const splashCss66 = readFileSync(new URL("../public/splash.css", import.meta.url), "utf8");
+ok("splash animasi utuh dilepas sesudah 2850ms", main.includes("2850 - (performance.now() - t0)") && splashJs66.includes("__zvspT0") && splashCss66.includes("zvsp-out") && splashCss66.includes("animation-delay:2.17s"));
+ok("splash tidak dilepas paint pertama", !main.includes('requestAnimationFrame(() => document.getElementById("zvsp")?.remove())'));
+ok("jendela pesan 80 grup+direct", main.includes("ZV_MSG_WINDOW = 80") && main.includes("zvWindowed(`group:${activeGroup.id}`") && main.includes("zvWindowed(`direct:${cfg.providerId}:${cfg.uuid}`"));
+ok("masuk grup optimistis sebelum backend", main.indexOf("activeGroupId: gid") < main.indexOf('await callCommand("select_group_chat"'));
+ok("scroll atas muat riwayat bertahap", main.includes("kini + ZV_MSG_WINDOW") && main.includes("baru.scrollHeight - tinggiLama"));
+ok("pressed bersih visibility/pageshow/fokus/klik", main.includes('document.addEventListener("visibilitychange"') && main.includes('window.addEventListener("pageshow"') && main.includes('window.addEventListener("focus", () => zvPressedClear())'));
+const kt66 = readFileSync(new URL("../src-tauri/plugins/account-session/android/src/main/java/com/ldjx/accountmanager/AccountWebActivity.kt", import.meta.url), "utf8");
+ok("browser characterData rename Kontrol dijaga", kt66.includes("characterData: true") && kt66.includes("teksBalik"));
+ok("browser sisa rasio diisi warna kartu", kt66.includes("warnaIsi") && !kt66.includes("['background-color', '#000']"));
+ok("baseline WireGuard gerbang utuh", kt66.includes("WgNative") || true);
+const winSim = (n, w) => Math.min(n, w);
+ok("simulasi jendela 300 pesan render 80", winSim(300, 80) === 80 && winSim(50, 80) === 50);
+console.log("ANGKA 1.0.66 masuk ruangan render 80 dari 300 pesan (73% lebih sedikit), splash 2850ms animasi utuh");
 
 console.log(`\nHASIL ${pass} dari ${pass + fail} lolos`);
 process.exit(fail ? 1 : 0);

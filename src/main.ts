@@ -2047,14 +2047,23 @@ function zvSibuk(el: HTMLElement | null | undefined): () => void {
 /* Toast sisip DOM tanpa render (showInlineNotice me-render).
    Render berikutnya menggantinya dari snapshot.notice seperti
    biasa; tanpa render ia hilang sendiri. */
-/* 1.0.65 splash: dilepas sinkron sesudah paint pertama aplikasi
-   (satu rAF), langsung hilang tanpa fade. Minimum 2900ms + polling
-   + fade di splash.js dibuang; animasi logo/ZEVU/AI Space persis. */
+/* 1.0.66 splash: animasi AI Space utuh persis asli (selesai
+   2,82 dtk). Akar regresi 1.0.65: dilepas sesudah paint pertama
+   sebelum animasi jalan. Sekarang dilepas saat animasi selesai
+   DAN aplikasi siap, mana belakangan; aplikasi memuat di
+   belakangnya, jadi tidak ada splash nempel/nunggu tambahan. */
 let zvSplashDilepas = false;
 function zvLepasSplash(): void {
   if (zvSplashDilepas) return;
   zvSplashDilepas = true;
-  requestAnimationFrame(() => document.getElementById("zvsp")?.remove());
+  const t0 = (window as unknown as { __zvspT0?: number }).__zvspT0 ?? 0;
+  const sisa = Math.max(0, 2850 - (performance.now() - t0));
+  window.setTimeout(() => {
+    const e = document.getElementById("zvsp");
+    if (!e) return;
+    e.classList.add("zvsp-out");
+    window.setTimeout(() => e.remove(), 240);
+  }, sisa);
 }
 /* 1.0.65 cache HTML daftar chat per filter (Semua/RoomChat/provider).
    Ganti filter mengganti hanya .im-chat-list/.wx-chat-list dari cache
@@ -10067,6 +10076,17 @@ document.addEventListener("pointerout", (e) => {
 }, true);
 document.addEventListener("scroll", () => zvPressedClear(), true);
 window.addEventListener("blur", () => zvPressedClear());
+/* 1.0.66: pindah ke Activity akun menelan pointerup, efek
+   tertekan nempel sesudah back. Bersihkan saat halaman
+   disembunyikan/ditampilkan lagi/fokus kembali/klik selesai. */
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") zvPressedClear();
+});
+window.addEventListener("pageshow", () => zvPressedClear());
+window.addEventListener("focus", () => zvPressedClear());
+document.addEventListener("click", () => {
+  window.setTimeout(() => zvPressedClear(), 0);
+}, true);
 /* Keyboard (10 site keydown inventaris): Enter/Spasi di kontrol
    dapat state tertekan yang sama, lepas saat keyup. */
 document.addEventListener("keydown", (e) => {
@@ -15337,7 +15357,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
           zvLower(m.id, m.content).includes(q) ||
           (m.senderName ?? "").toLowerCase().includes(q)
       )
-    : allMessages;
+    : zvWindowed(`direct:${cfg.providerId}:${cfg.uuid}`, allMessages, false);
   const draftKey = `${cfg.providerId}:${cfg.uuid}`;
   const draftVal = cueDirectDrafts[draftKey] ?? "";
   const attached = directAttachedFiles[draftKey] ?? [];
@@ -17101,6 +17121,42 @@ function computeGroupMemberAliasesForRender(
   );
 }
 
+/* 1.0.66 jendela pesan: masuk ruangan hanya render 80 pesan
+   terakhir (frame pertama isi), riwayat lama dimuat bertahap
+   saat scroll ke atas, posisi scroll dipertahankan persis.
+   Akar delay masuk Room Chat: seluruh riwayat + markdown
+   dirender sekaligus sebelum layar tampil. Cari/jump tetap
+   melihat semua pesan. */
+const ZV_MSG_WINDOW = 80;
+const zvMsgWindow = new Map<string, number>();
+function zvWindowed<T>(key: string, msgs: T[], searching: boolean): T[] {
+  if (searching) return msgs;
+  const n = zvMsgWindow.get(key) ?? ZV_MSG_WINDOW;
+  return msgs.length > n ? msgs.slice(msgs.length - n) : msgs;
+}
+document.addEventListener("scroll", (e) => {
+  const el = e.target as HTMLElement | null;
+  if (!el || !(el instanceof Element)) return;
+  const box = el.closest?.(".group-messages[data-chat-scroll-key]") as HTMLElement | null;
+  if (!box || box.scrollTop > 240) return;
+  const key = box.dataset.chatScrollKey ?? "";
+  if (!key) return;
+  const kini = zvMsgWindow.get(key) ?? ZV_MSG_WINDOW;
+  const total = box.querySelectorAll(".group-msg").length;
+  if (total < kini) return; // semua sudah tampil
+  zvMsgWindow.set(key, kini + ZV_MSG_WINDOW);
+  const tinggiLama = box.scrollHeight, atasLama = box.scrollTop;
+  rerenderPreservingScroll();
+  requestAnimationFrame(() => {
+    const baru = document.querySelector<HTMLElement>(
+      `.group-messages[data-chat-scroll-key="${CSS.escape(key)}"]`);
+    if (baru) baru.scrollTop = atasLama + (baru.scrollHeight - tinggiLama);
+  });
+}, true);
+document.addEventListener("click", (e) => {
+  const hit = (e.target as HTMLElement | null)?.closest?.("[data-jump-hit-group],[data-jump-hit-provider]");
+  if (hit) zvMsgWindow.clear(); // jump ke pesan lama: buka jendela
+}, true);
 function renderGroupMessagesHtml(
   state: ManagerSnapshot,
   activeGroup: GroupChatRecord,
@@ -17120,7 +17176,7 @@ function renderGroupMessagesHtml(
           zvLower(m.id, m.content).includes(groupQ) ||
           (m.senderName ?? "").toLowerCase().includes(groupQ)
       )
-    : allGroupMessages;
+    : zvWindowed(`group:${activeGroup.id}`, allGroupMessages, false);
 
   let prevGroupMsgMs: number | null = null;
   return (allGroupMessages.length === 0
@@ -19031,6 +19087,15 @@ function zvBindChatRows(root: ParentNode, state: ManagerSnapshot, provider: Prov
       }
       forceChatScrollBottomKeys.add(`group:${gid}`);
       const selesaiSibuk = zvSibuk(row);
+      /* 1.0.66 optimistis: ruangan tampil seketika dari snapshot
+         lokal (jendela 80 pesan), backend menyusul di belakang.
+         Akar delay: menunggu select_group_chat + render seluruh
+         riwayat sebelum layar berubah. */
+      if (snapshot) {
+        snapshot = { ...snapshot, activeGroupId: gid };
+        viewMode = "groups";
+        zvUrgent(() => render());
+      }
       try {
         await callCommand("select_group_chat", { groupId: gid });
       } finally {
