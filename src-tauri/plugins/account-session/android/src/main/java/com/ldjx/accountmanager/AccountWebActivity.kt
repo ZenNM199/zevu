@@ -1290,6 +1290,322 @@ class AccountWebActivity : AppCompatActivity() {
             })()
         """
 
+        // Sesi Browser rapat (QC HP Owner 28 Des 2026 jam 7:43 dan
+        // 7:46 malam WIB, video 53a69a71 + ef42f031): pratinjau
+        // browser akun Muse mulai jauh di bawah bar rute -- kepala
+        // kartu tiga tingkat (judul, status, baris tombol), bar tab
+        // longgar, lalu celah hitam letterbox sebelum jendela remote
+        // tampil, dan ruang kosong besar di kanan judul. Kartu itu UI
+        // halaman Muse di dalam WebView, bukan native, jadi yang
+        // dirapatkan injeksi CSS/JS generik berbasis teks ini:
+        // pasangan tombol Hentikan + Kontrol browser dicari, kepala
+        // kartunya dibuat dua baris rapat (baris 1 judul "Sesi
+        // Browser" + status pendek sebaris, baris 2 Hentikan, Kontrol,
+        // tutup, panah), bar tab diringkas, dan wadah kanvas diberi
+        // seluruh tinggi layar yang tersisa supaya jendela remote
+        // naik full layar. "Kontrol browser" dipendekkan "Kontrol",
+        // judul dibetulkan Title Case "Sesi Browser". Universal:
+        // semua akun dan mode termasuk akun yang belum ditambahkan,
+        // karena yang dikenali teks tombolnya, bukan nama akun/URL.
+        // PILIHAN AMAN SOAL KETUKAN KANVAS: tidak ada position fixed,
+        // transform, atau ukuran eksplisit pada elemen kanvas/video/
+        // iframe dan lapisan inputnya -- elemen itu tidak disentuh
+        // sama sekali, jadi rect tampil, kotak asli, dan pemetaan
+        // ketukan Kanvas Utuh (KANVAS_FIT_SCRIPT, yang memang tidak
+        // pernah menyentuh induk) tetap sepakat; wadah yang membesar
+        // cuma mengubah slot yang diukur ulang fit itu, dan perubahan
+        // kotak induk memang sudah jadi pemicu ukur-ulang fitBasi.
+        // Yang diubah hanya margin/padding/flex kartu, kepala, baris
+        // tombol, bar tab, dan rantai wadah di atas kanvas, semua
+        // dalam aliran normal halaman. Tidak ada simpul DOM yang
+        // disisipkan/dihapus (React pemilik DOM-nya), hanya teks
+        // tombol/judul diganti di simpul teks yang sama. Hentikan,
+        // tutup, dan modal tidak disentuh handler/pointer-events-nya.
+        // Tinggi penuh hanya kalau kartu memang panel layar penuh
+        // (lebar >=92% dan tinggi >=50% layar); kartu pratinjau kecil
+        // di aliran chat cuma dirapatkan kepalanya. Kartu hilang =
+        // semua style dipulihkan persis dari cssText aslinya.
+        private const val SESI_BROWSER_SCRIPT = """
+            (() => {
+              try {
+                if (window.top !== window) return;
+                if (window.__zevuSesiBrowser) { window.__zevuSesiBrowser(); return; }
+                var asli = new WeakMap();
+                var disentuh = [];
+                var hilang = 0;
+                function teks(el) {
+                  return ((el && el.textContent) || '').replace(/\s+/g, ' ').trim();
+                }
+                function pasang(el, pasangan) {
+                  if (!el || !el.style) return;
+                  if (!asli.has(el)) asli.set(el, el.style.cssText);
+                  if (disentuh.indexOf(el) < 0) disentuh.push(el);
+                  pasangan.forEach(function (kv) {
+                    if (el.style.getPropertyValue(kv[0]) !== kv[1]
+                        || el.style.getPropertyPriority(kv[0]) !== 'important')
+                      el.style.setProperty(kv[0], kv[1], 'important');
+                  });
+                }
+                function pulihkanSemua() {
+                  disentuh.forEach(function (el) {
+                    if (asli.has(el)) {
+                      try { el.style.cssText = asli.get(el); } catch (e) {}
+                      asli.delete(el);
+                    }
+                  });
+                  disentuh = [];
+                }
+                function gantiTeks(el, pola, ganti, sekali) {
+                  if (!el) return;
+                  var jalan = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                  var simpul;
+                  while ((simpul = jalan.nextNode())) {
+                    if (!simpul.nodeValue.trim()) continue;
+                    if (pola.test(simpul.nodeValue)) {
+                      simpul.nodeValue = simpul.nodeValue.replace(pola, ganti);
+                      if (sekali) break;
+                    }
+                  }
+                  ['aria-label', 'title'].forEach(function (nama) {
+                    var nilai = el.getAttribute && el.getAttribute(nama);
+                    if (nilai && pola.test(nilai))
+                      el.setAttribute(nama, nilai.replace(pola, ganti));
+                  });
+                }
+                function leluhurBersama(a, b) {
+                  var rantai = [];
+                  for (var el = a; el && rantai.length < 8; el = el.parentElement)
+                    rantai.push(el);
+                  for (var el2 = b; el2; el2 = el2.parentElement)
+                    if (rantai.indexOf(el2) >= 0) return el2;
+                  return null;
+                }
+                function cariTeksKecil(wadah, pola) {
+                  var terbaik = null;
+                  var semua = wadah.querySelectorAll('*');
+                  for (var i = 0; i < semua.length; i++) {
+                    var el = semua[i];
+                    if (el.querySelector('button,[role="button"],canvas,video,iframe'))
+                      continue;
+                    var t = teks(el);
+                    if (!t || t.length > 90 || !pola.test(t)) continue;
+                    if (!terbaik || t.length < teks(terbaik).length) terbaik = el;
+                  }
+                  return terbaik;
+                }
+                function pindai() {
+                  try {
+                    if (!document.body) return;
+                    var henti = null, kontrol = null;
+                    var tombol = document.querySelectorAll('button,[role="button"]');
+                    for (var i = 0; i < tombol.length; i++) {
+                      var t = teks(tombol[i]);
+                      if (!henti && /^(Hentikan|Stop)$/i.test(t)) henti = tombol[i];
+                      if (!kontrol && /^(Kontrol browser|Kontrol|Control browser|Control)$/i.test(t))
+                        kontrol = tombol[i];
+                    }
+                    if (!henti || !kontrol) {
+                      if (disentuh.length && ++hilang >= 2) { pulihkanSemua(); hilang = 0; }
+                      return;
+                    }
+                    var bersama = leluhurBersama(henti, kontrol);
+                    if (!bersama || bersama === document.body) return;
+                    var vw = innerWidth, vh = innerHeight;
+                    if (!vw || !vh) return;
+                    var polaJudul = /^(Sesi browser|Browser session|Membuka halaman\b.*|Opening page\b.*|Menyiapkan pratinjau.*|Preparing browser.*)$/i;
+                    var polaStatus = /^(Mengerjakan\b.*|Menghubungkan\b.*|Working\b.*|Connecting\b.*)$/i;
+                    // Dua bentuk kepala yang mungkin: baris tombol
+                    // sendiri di bawah blok judul, atau tombol langsung
+                    // seinduk dengan judul/status. Keduanya ditangani
+                    // tanpa menggeser simpul DOM apa pun.
+                    var barisAksi = bersama, kepala = bersama.parentElement;
+                    var judul = cariTeksKecil(bersama, polaJudul);
+                    if (judul) { kepala = bersama; barisAksi = null; }
+                    else judul = kepala ? cariTeksKecil(kepala, polaJudul) : null;
+                    if (!kepala || !judul) return;
+                    var kotakKepala = kepala.getBoundingClientRect();
+                    if (kotakKepala.width < vw * 0.5 || kotakKepala.height > vh * 0.45)
+                      return;
+                    var status = cariTeksKecil(kepala, polaStatus);
+                    if (status === judul) status = null;
+                    hilang = 0;
+                    // Kartu = leluhur kepala pertama yang memuat
+                    // permukaan remote/tab dan jauh lebih tinggi dari
+                    // kepalanya; tidak ketemu = cukup kepala rapat.
+                    var kartu = null, permukaan = null;
+                    for (var naik = kepala.parentElement, langkah = 0;
+                         naik && naik !== document.body && langkah < 4;
+                         naik = naik.parentElement, langkah++) {
+                      var calon = naik.querySelector('canvas,video,iframe');
+                      var kotakNaik = naik.getBoundingClientRect();
+                      if (kotakNaik.width >= vw * 0.8
+                          && kotakNaik.height > kotakKepala.height + 120) {
+                        kartu = naik; permukaan = calon; break;
+                      }
+                    }
+                    if (!kartu) kartu = kepala.parentElement || kepala;
+                    var kotakKartu = kartu.getBoundingClientRect();
+                    var panelPenuh = kotakKartu.width >= vw * 0.92
+                      && kotakKartu.height >= vh * 0.5
+                      && kotakKartu.top >= -2 && kotakKartu.top < vh * 0.45;
+                    var gayaKartu = [['display', 'flex'], ['flex-direction', 'column'],
+                      ['margin', '0'], ['padding', '0'], ['width', '100%'],
+                      ['max-width', 'none'], ['border-radius', '0'],
+                      ['box-sizing', 'border-box']];
+                    if (panelPenuh) {
+                      var tinggi = Math.round(vh - Math.max(0, kotakKartu.top));
+                      gayaKartu.push(['height', tinggi + 'px'],
+                        ['min-height', '0'], ['max-height', 'none']);
+                    }
+                    pasang(kartu, gayaKartu);
+                    pasang(kepala, [['display', 'flex'], ['flex-wrap', 'wrap'],
+                      ['align-items', 'center'], ['column-gap', '8px'],
+                      ['row-gap', '6px'], ['flex', '0 0 auto'], ['width', '100%'],
+                      ['margin', '0'], ['padding', '8px 12px 6px'],
+                      ['box-sizing', 'border-box']]);
+                    // Baris 1: judul + status pendek sebaris. Blok
+                    // judul (kalau judul/status seinduk sendiri) jadi
+                    // baris flex; kalau langsung di kepala, urutan
+                    // flex yang menaruhnya di baris pertama.
+                    var blokJudul = judul.parentElement;
+                    var judulDiKepala = !blokJudul || blokJudul === kepala
+                      || !kepala.contains(blokJudul);
+                    if (!judulDiKepala) {
+                      pasang(blokJudul, [['display', 'flex'], ['flex-wrap', 'wrap'],
+                        ['align-items', 'baseline'], ['column-gap', '8px'],
+                        ['row-gap', '2px'], ['flex', '1 1 100%'],
+                        ['min-width', '0'], ['margin', '0'], ['padding', '0']]);
+                    }
+                    pasang(judul, [['font-size', '16px'], ['line-height', '1.25'],
+                      ['font-weight', '600'], ['margin', '0'], ['padding', '0'],
+                      ['flex', '0 1 auto'],
+                      ['min-width', '0'], ['order', '1']]);
+                    gantiTeks(judul, /Sesi browser/i, 'Sesi Browser');
+                    gantiTeks(judul, /Browser session/i, 'Browser Session');
+                    if (status) {
+                      pasang(status, [['font-size', '13px'], ['line-height', '1.3'],
+                        ['margin', '0'], ['padding', '0'], ['flex', '1 1 120px'],
+                        ['min-width', '0'], ['white-space', 'nowrap'],
+                        ['overflow', 'hidden'], ['text-overflow', 'ellipsis'],
+                        ['order', '2']]);
+                      if (!/^·/.test(teks(status)))
+                        gantiTeks(status, /^(\s*)/, '$1· ', true);
+                    } else if (judulDiKepala) {
+                      pasang(judul, [['flex', '1 1 auto']]);
+                    }
+                    // Baris 2: Hentikan, Kontrol, lalu tutup/panah
+                    // terdorong ke kanan mengisi ruang kosongnya.
+                    if (barisAksi) {
+                      pasang(barisAksi, [['display', 'flex'], ['flex-wrap', 'wrap'],
+                        ['align-items', 'center'], ['gap', '8px'],
+                        ['flex', '1 1 100%'], ['width', '100%'],
+                        ['min-height', '36px'], ['margin', '0'], ['padding', '0'],
+                        ['order', '3']]);
+                    }
+                    var wadahTombol = barisAksi || kepala;
+                    var daftar = wadahTombol.querySelectorAll('button,[role="button"]');
+                    var kanan = null;
+                    for (var j = 0; j < daftar.length; j++) {
+                      var b = daftar[j];
+                      if (!barisAksi && b !== henti && b !== kontrol
+                          && !(b.compareDocumentPosition(kontrol)
+                               & Node.DOCUMENT_POSITION_PRECEDING)) continue;
+                      var gaya = [['flex', '0 0 auto'], ['margin', '0'],
+                        ['min-height', '36px'], ['min-width', '36px'],
+                        ['font-size', '14px'], ['line-height', '1.2'],
+                        ['white-space', 'nowrap'], ['order', '3']];
+                      if (b === henti) gaya.push(['padding', '8px 10px']);
+                      else if (b === kontrol)
+                        gaya.push(['padding', '8px 18px'], ['font-weight', '600']);
+                      else {
+                        gaya.push(['padding', '8px 10px']);
+                        if (!kanan) kanan = b;
+                      }
+                      pasang(b, gaya);
+                    }
+                    if (kanan) pasang(kanan, [['margin-left', 'auto']]);
+                    gantiTeks(kontrol, /Kontrol browser/i, 'Kontrol');
+                    gantiTeks(kontrol, /Control browser/i, 'Control');
+                    // Bar tab ringkas + rantai wadah kanvas mengisi
+                    // sisa tinggi. Elemen permukaan remote sendiri
+                    // TIDAK disentuh (lihat catatan ketukan di atas).
+                    if (kartu !== kepala) {
+                      // Rantai wadah dari permukaan remote naik sampai
+                      // (tidak termasuk) kartu: tiap tingkat mengisi
+                      // sisa tinggi, tingkat terdalam menengahkan
+                      // permukaan di latar hitam letterbox-nya.
+                      var rantai = [];
+                      if (permukaan) {
+                        for (var el3 = permukaan.parentElement;
+                             el3 && el3 !== kartu && kartu.contains(el3);
+                             el3 = el3.parentElement) rantai.push(el3);
+                      }
+                      rantai.forEach(function (wadah, idx) {
+                        var gayaWadah = [['display', 'flex'],
+                          ['flex-direction', 'column'], ['flex', '1 1 auto'],
+                          ['min-height', '0'], ['min-width', '0'],
+                          ['width', '100%'], ['margin', '0'],
+                          ['padding', '0'], ['border-radius', '0'],
+                          ['box-sizing', 'border-box']];
+                        if (idx === 0) gayaWadah.push(
+                          ['align-items', 'center'],
+                          ['justify-content', 'center'],
+                          ['background-color', '#000']);
+                        pasang(wadah, gayaWadah);
+                      });
+                      // Bar tab: saudara kecil kepala di dalam kartu
+                      // (anak kartu atau anak pembungkus kepala).
+                      var calonTab = [];
+                      [kartu, kepala.parentElement].forEach(function (induk) {
+                        if (!induk || (induk !== kartu && !kartu.contains(induk)))
+                          return;
+                        for (var k = 0; k < induk.children.length; k++)
+                          if (calonTab.indexOf(induk.children[k]) < 0)
+                            calonTab.push(induk.children[k]);
+                      });
+                      calonTab.forEach(function (bagian) {
+                        if (bagian === kepala || kepala.contains(bagian)
+                            || bagian.contains(kepala)
+                            || rantai.indexOf(bagian) >= 0
+                            || bagian === permukaan) return;
+                        if (bagian.getBoundingClientRect().height >= 110
+                            || !teks(bagian)) return;
+                        pasang(bagian, [['display', 'flex'],
+                          ['align-items', 'center'], ['gap', '6px'],
+                          ['flex', '0 0 auto'], ['width', '100%'],
+                          ['margin', '0'], ['padding', '4px 12px'],
+                          ['box-sizing', 'border-box'],
+                          ['overflow-x', 'auto'], ['overflow-y', 'hidden']]);
+                        for (var m = 0; m < bagian.children.length; m++)
+                          pasang(bagian.children[m],
+                            [['flex', '0 0 auto'], ['margin', '0']]);
+                      });
+                    }
+                  } catch (e) {}
+                }
+                window.__zevuSesiBrowser = pindai;
+                var jadwal = null;
+                function jadwalkan() {
+                  if (jadwal) return;
+                  jadwal = setTimeout(function () { jadwal = null; pindai(); }, 120);
+                }
+                try {
+                  new MutationObserver(jadwalkan).observe(document.documentElement,
+                    { childList: true, characterData: true, subtree: true });
+                } catch (e) {}
+                // Penjaga pelan: React bisa menimpa style/teks tanpa
+                // mutasi anak yang tertangkap, dan tinggi layar
+                // berubah saat keyboard/zoom/orientasi berubah.
+                setInterval(pindai, 1500);
+                addEventListener('resize', jadwalkan);
+                addEventListener('orientationchange', jadwalkan);
+                if (window.visualViewport)
+                  visualViewport.addEventListener('resize', jadwalkan);
+                pindai();
+              } catch (e) {}
+            })();
+        """
+
         // Penjaga fokus, dipasang di SEMUA frame (document-start) plus
         // onPageFinished sebagai cadangan. Yang ditahan HANYA editable
         // yang tidak kelihatan mata (mungil, tembus pandang, di luar
@@ -4621,6 +4937,9 @@ class AccountWebActivity : AppCompatActivity() {
                 override fun onPageFinished(view: WebView, url: String?) {
                     if (!ownsMainView(view, spec)) return
                     view.evaluateJavascript(KEYBOARD_GUARD_SCRIPT, null)
+                    // Cadangan Sesi Browser rapat kalau document-start
+                    // tidak didukung WebView-nya; skripnya idempoten.
+                    view.evaluateJavascript(SESI_BROWSER_SCRIPT, null)
                     val runnable = identityProbeRunnable
                     if (runnable != null && (mainInputEnabled || spec.groupTurn) &&
                         lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
@@ -4763,6 +5082,7 @@ class AccountWebActivity : AppCompatActivity() {
                         created.evaluateJavascript(tzScript, null)
                     }
                     created.evaluateJavascript(KEYBOARD_GUARD_SCRIPT, null)
+                    created.evaluateJavascript(SESI_BROWSER_SCRIPT, null)
                     committedAuthority = Uri.parse(restoredUrl).encodedAuthority
                     // Halaman hangat tampil seketika, tidak menunggu
                     // Rust menulis store lalu memanggil plugin judul.
@@ -6010,6 +6330,12 @@ class AccountWebActivity : AppCompatActivity() {
                 // 0.2.6: semua frame, termasuk kanvas remote di iframe.
                 runCatching {
                     WebViewCompat.addDocumentStartJavaScript(wv, KEYBOARD_GUARD_SCRIPT, setOf("*"))
+                }
+                // Sesi Browser rapat: halaman utama saja (pop up
+                // autentikasi tidak pernah memuat kartu itu), skripnya
+                // sendiri membatasi ke frame teratas + teks tombolnya.
+                if (!isPopup) runCatching {
+                    WebViewCompat.addDocumentStartJavaScript(wv, SESI_BROWSER_SCRIPT, setOf("*"))
                 }
             }
             if (!spec.proxyUrl.isNullOrBlank() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {

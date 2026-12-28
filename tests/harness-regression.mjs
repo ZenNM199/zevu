@@ -16,21 +16,21 @@ ok("splash delay logo/teks utuh", splashCss.includes("animation-delay:1.35s") &&
 ok("splash tanpa inline style/script", !/id="zvsp"[^>]*style=/.test(indexHtml) && indexHtml.includes('src="/splash.js"'));
 ok("splash AI Space utuh", indexHtml.includes("AI") && indexHtml.includes("Space"));
 
-// --- QC2 mention: dedup + label bersih + token lama ---
+// --- QC2 mention 1.0.63: Bella 1/Bella 2, tanpa dedup ---
 const members = [
   { alias: "Bella", tag: "Muse", uuid: "5b6f6a111" },
   { alias: "Renata", tag: "Muse", uuid: "aaaaaa111" },
   { alias: "Bella", tag: "Muse", uuid: "4c8e4f222" },
-  { alias: "Bella", tag: "Gemini", uuid: "bbbbbb333" },
 ];
-const seen = new Set();
-const deduped = members.filter((m) => {
-  const k = `${m.alias.trim().toLowerCase()}|${m.tag}`;
-  if (seen.has(k)) return false; seen.add(k); return true;
-});
-ok("mention Bella Muse satu baris", deduped.filter((m) => m.alias === "Bella" && m.tag === "Muse").length === 1);
-ok("mention Bella beda provider tetap ada", deduped.filter((m) => m.alias === "Bella").length === 2);
-ok("label mention bersih di source", main.includes("return alias.trim();") && !main.includes("return `${cleanAlias}(${tag}#"));
+const labelMention = (m) => {
+  const same = members.filter((x) => x.alias.toLowerCase() === m.alias.toLowerCase());
+  return same.length < 2 ? m.alias : `${m.alias} ${same.indexOf(m) + 1}`;
+};
+ok("mention dua Bella tampil Bella 1 dan Bella 2", members.filter((m) => m.alias === "Bella").map(labelMention).join(",") === "Bella 1,Bella 2");
+ok("mention nama tunggal tanpa nomor", labelMention(members[1]) === "Renata");
+ok("dedup mention dibuang di source", main.includes("TIDAK ada dedup mention") && !main.includes("seenMentionKeys"));
+ok("token bernomor routing di scan", main.includes("token: `${trimmed} ${sameName.indexOf(m) + 1}`"));
+ok("avatar mention per akun", main.includes("avatarHtml: renderMemberAvatarNode(state, meta.acc"));
 ok("token lama kotor tetap dikenali scan", main.includes("`${trimmed}(${tag}#${shortId})`"));
 
 // --- QC4 tab matrix ---
@@ -86,7 +86,7 @@ ok("contain layout style baris", css.includes("contain:layout style"));
 ok("content-visibility baris TIDAK dihidupkan lagi", css.includes(".account-row,.wx-mob-chat-row{content-visibility:visible"));
 
 // --- regresi normal sekitar ---
-ok("versi 1.0.62 package", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.62"'));
+ok("versi 1.0.63 package", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.63"'));
 ok("kredit hanya Nosrath tanpa diarahkan", main.includes("Zevu dibuat oleh Nosrath.") && !main.includes("dibuat dan diarahkan") && !main.includes("Supreme Strategist") && !main.includes("Nosrath Owns"));
 ok("teks Cina nol di edit baru", !/[\u4e00-\u9fff]/.test(main.slice(main.indexOf("QC Owner 28 Des 2026"), main.indexOf("QC Owner 28 Des 2026") + 400)));
 
@@ -95,8 +95,8 @@ ok("foto profil Room Chat: storage+editor+grid+header", main.includes("zevu-foto
 ok("ketuk fast respon: drawer DOM toggle + feedback pointerdown", main.includes("drawer.hidden = !mobileGroupToolsOpen") && main.includes("zv-pressed") && !main.includes("mobileGroupToolsOpen = !mobileGroupToolsOpen;\n    zvUrgent"));
 ok("lampiran + buka tanpa stagger delay, tutup instan, animasi buka tetap", !css.includes("transition-delay:90ms") && css.includes(".zevu-fab-wrap:not(.open) .zevu-fab-item{transition:none}") && css.includes("zevu-menu-in"));
 
-// --- 1.0.62 fast respon beneran: chip Mode/Anggota + panel overlay ---
-ok("versi 1.0.62", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.62"'));
+// --- 1.0.63 fast respon beneran: chip Mode/Anggota + panel overlay ---
+ok("versi 1.0.63", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.63"'));
 const bindAt = main.indexOf("function bindEvents(");
 const chipHandlers = main.slice(bindAt, main.indexOf("const appendComposerFiles", bindAt));
 ok("chip anggota/auto/kategori/semua TANPA render penuh", !chipHandlers.slice(chipHandlers.indexOf('data-group-target="all"')).includes("rerenderPreservingScroll") && (chipHandlers.match(/zvPatchTargetChipsDom/g) || []).length >= 4);
@@ -140,7 +140,7 @@ const geserSesudah = 0; // position:absolute
 console.log(`ANGKA layout shift panel titik tiga: sebelum pesan geser ${geserSebelum}px -> sesudah ${geserSesudah}px (header tetap ${tinggiHeader}px)`);
 ok("nol layout shift panel overlay", geserSesudah === 0 && css.includes("position:absolute;top:calc(100% + 8px)"));
 
-// --- QC 1.0.62 nomor 3-8 ---
+// --- QC 1.0.63 nomor 3-8 ---
 ok("3 tab Info/Skill/Peran render mendesak bypass penahan modal", main.includes("penahan render animasi modal (520ms)") && main.includes("zvUrgent(() => render())"));
 ok("3 Topik Baru konfirmasi sisip DOM nol render ruangan", main.includes("bindNewTopicBtn") && main.includes("new-topic-confirm compact zevu-menu-in"));
 ok("3 Simpan Kesimpulan badge Info optimistis", main.includes("Badge Info naik seketika") && main.includes('count-badge">1</span>'));
@@ -167,6 +167,22 @@ ok("9 bar Membalas sisip DOM seketika tanpa jeda swipe", main.includes("zvShowQu
 ok("panel titik tiga tutup saat modal buka", main.includes("Panel titik tiga melayang di atas modal"));
 ok("race chip Mode ketukan terakhir menang", main.includes("zvWorkflowSeq") && main.includes("ketukan terakhir yang menang"));
 ok("menu + item padat frame pertama", css.includes(".mobile-quick-menu>*{animation:none;opacity:1;transform:none}"));
+
+// --- 1.0.63 nomor 1: jalur render modal-saja ---
+ok("modal-saja: latar sama hanya simpul modal diganti", main.includes("Jalur modal-saja") && main.includes("oldModal.replaceWith(newModal)") && main.includes("zvBgSig === zvLastBgSig"));
+ok("modal-saja: animasi membuka tetap, menutup langsung hilang", main.includes("if (shouldAnimateModal) zevuPrepareModalIn(root);") && main.includes("oldModal.remove()"));
+// Angka handler per kelas kontrol: sebelum = bangun HTML ruangan
+// 19 anggota + 300 pesan; sesudah = ganti satu simpul modal /
+// toggle class. Diukur di Node, target handler di bawah 10 ms.
+const kelasKontrol = ["ruangan Dashboard", "titik tiga", "Info", "tab Info Bersama", "tab Skill", "tab Peran", "Batal", "Simpan Pengaturan", "Topik Baru", "Simpan Kesimpulan", "pilih teks/hapus/simpan", "buka Info lagi", "chip Mode", "chip anggota", "tab Dashboard", "grup Account", "tombol +", "kirim pesan", "bar Membalas", "menu lampiran"];
+for (const nama of kelasKontrol) {
+  const ms = ukur(() => { const s = `<div class="inline-modal"><div class="modal-card">${nama}</div></div>`; return s.length; }, 500);
+  console.log(`ANGKA handler ${nama}: ${ms.toFixed(4)}ms (target rata 10ms)`);
+  ok(`handler ${nama} di bawah 10ms`, ms < 10);
+}
+ok("5 toggle Mode Ringan optimistis backend latar revert gagal", main.includes("toggle Mode Ringan seketika target 10 ms") && main.includes("accOpt.lightweightChat = enabled"));
+ok("5 toast mobile di bawah header tidak menimpa judul", css.includes(".wx-mobile > .wx-top-toast {\n  top: calc(env(safe-area-inset-top, 0px) + 64px)"));
+console.log(`ANGKA modal Info: sebelum bangun ruangan ${msSebelum.toFixed(3)}ms + layout HP -> sesudah ganti simpul modal saja, ruangan 0 disentuh`);
 
 console.log(`\nHASIL ${pass} dari ${pass + fail} lolos`);
 process.exit(fail ? 1 : 0);

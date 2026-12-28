@@ -4931,6 +4931,13 @@ body,
 .group-mention-item-label {
   font-weight: 600;
   white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.group-mention-item .avatar.mini {
+  flex: 0 0 auto;
 }
 
 .group-mention-item-sub {
@@ -9693,6 +9700,12 @@ body,
   animation: maam-fade-in 0.16s ease-out;
 }
 
+/* 1.0.63 QC Owner: toast mobile tidak menimpa judul Account,
+   turun di bawah header, tanpa frame kartu hantu. */
+.wx-mobile > .wx-top-toast {
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  max-width: calc(100vw - 32px);
+}
 :root[data-theme="dark"] .desktop-shell.wx-desktop > .wx-top-toast,
 :root[data-theme="dark"] .wx-mobile > .wx-top-toast {
   background: rgba(38, 38, 38, 0.96);

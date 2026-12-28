@@ -2254,6 +2254,7 @@ function zvMorphRender(root: HTMLElement, html: string): boolean {
   return true;
 }
 let zvLastScreenSig = "";
+let zvLastBgSig = "";
 /* Alat ukur frame QC 0.2.5 dicabut total (QC HP 0.3.1): baris
    "Frame" di Setting, perekam rAF tiap ketukan, dan sisa catatannya. */
 try { localStorage.removeItem("zv-frame-log"); } catch { /* abaikan */ }
@@ -15630,6 +15631,17 @@ function scanTextMentions<T extends { alias: string; providerShort?: string; key
       tokenEntries.push({ token: `${trimmed}(${tag})`, member: m });
       tokenEntries.push({ token: `${tag}:${trimmed}`, member: m });
     }
+    // Nama sama: token bernomor Bella 1 / Bella 2 routing ke akun
+    // yang benar; token polos tetap dikenali (akun pertama cocok).
+    const sameName = members.filter(
+      (x) => x.alias.trim().toLowerCase() === trimmed.toLowerCase()
+    );
+    if (sameName.length > 1) {
+      tokenEntries.push({
+        token: `${trimmed} ${sameName.indexOf(m) + 1}`,
+        member: m,
+      });
+    }
     tokenEntries.push({ token: trimmed, member: m });
   }
   tokenEntries.sort((a, b) => b.token.length - a.token.length);
@@ -15678,13 +15690,21 @@ function scanTextMentions<T extends { alias: string; providerShort?: string; key
 function formatDisambiguatedMentionLabel(
   alias: string,
   _tag: string,
-  _uuid: string | undefined,
-  _members: Array<{ alias: string; providerShort?: string; key?: AccountKey }>
+  uuid: string | undefined,
+  members: Array<{ alias: string; providerShort?: string; key?: AccountKey }>
 ): string {
-  // QC Owner 28 Des 2026: nama mention tampil bersih satu nama saja,
-  // tanpa (Provider#hash). Token lama bentuk kotor tetap dikenali
+  // QC Owner 28 Des 2026 jam 7:40 malam WIB: ada 2 akun Bella,
+  // mention tidak boleh jadi satu. Nama sama diberi nomor rapi
+  // Bella 1 / Bella 2 sesuai urutan anggota, tanpa label teknis
+  // (Provider#hash). Token lama bentuk kotor tetap dikenali
   // scanTextMentions untuk pesan/ketikan lama.
-  return alias.trim();
+  const clean = alias.trim();
+  const same = members.filter(
+    (m) => m.alias.trim().toLowerCase() === clean.toLowerCase()
+  );
+  if (same.length < 2) return clean;
+  const idx = same.findIndex((m) => m.key && uuid && m.key.uuid === uuid);
+  return `${clean} ${idx >= 0 ? idx + 1 : 1}`;
 }
 
 function extractComposerAtMentions(
@@ -17175,6 +17195,48 @@ function renderNow(): void {
   ) {
     return;
   }
+  /* 1.0.63 QC Owner: SEMUA ketukan lemot, target rata 10 ms. Akar:
+     buka/ganti tab/tutup modal membangun ulang seluruh ruangan
+     (19 anggota + riwayat panjang) + bind semua listener, padahal
+     latarnya tidak berubah. Jalur modal-saja: latar sama = hanya
+     simpul modal yang diganti/disisipkan/dibuang, ruangan di
+     belakang tidak disentuh sama sekali. Animasi membuka tetap
+     (kelas animate-in + zevuPrepareModalIn), menutup langsung
+     hilang. Bind dijaga zvGuardedBind: simpul lama dilewati,
+     simpul modal baru yang di-bind. */
+  const zvBgSig = `${isMobile}|${mobileTab}|${viewMode}|${snapshot.activeGroupId ?? ""}|${mobileGroupListOpen}|${snapshot.activeAccount?.providerId ?? ""}:${snapshot.activeAccount?.uuid ?? ""}|${chatPlatformFilter}`;
+  if (
+    zvBgSig === zvLastBgSig &&
+    root.firstElementChild &&
+    noticeTextNow === lastRenderedNoticeText &&
+    downloadKeyNow === lastRenderedDownloadKey &&
+    (modal.kind !== lastRenderedModalKind || modalHtmlKey !== lastRenderedModalHtml)
+  ) {
+    const shell = root.firstElementChild as HTMLElement;
+    const oldModal = shell.querySelector<HTMLElement>(":scope > .inline-modal");
+    if (modalHtml) {
+      const tpl = document.createElement("template");
+      tpl.innerHTML = modalHtml.trim();
+      const newModal = tpl.content.firstElementChild as HTMLElement | null;
+      if (newModal) {
+        if (oldModal) oldModal.replaceWith(newModal);
+        else shell.appendChild(newModal);
+      }
+    } else if (oldModal) {
+      oldModal.remove();
+    }
+    if (shouldAnimateModal) zevuPrepareModalIn(root);
+    bindEvents(snapshot, provider);
+    hydrateCachedMediaElements();
+    lastRenderedModalKind = modal.kind;
+    lastRenderedModalHtml = modalHtmlKey;
+    lastRenderedNoticeText = noticeTextNow;
+    lastRenderedDownloadKey = downloadKeyNow;
+    shouldAnimateModal = false;
+    lastRenderedHtml = "";
+    return;
+  }
+  zvLastBgSig = zvBgSig;
   const isGroupsView = viewMode === "groups";
   const anyGroupNeedsAuth = snapshot.groupChats.some(groupHasNeedsAuth);
   const unreadTotal = totalUnreadCount();
@@ -19660,7 +19722,7 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
     const mentionMenuEl = document.querySelector<HTMLElement>("#group-mention-menu");
     const targetHintEl = document.querySelector<HTMLElement>("#group-target-hint");
 
-    type MentionCandidate = { label: string; sub: string; insert: string; groupLabel?: string };
+    type MentionCandidate = { label: string; sub: string; insert: string; groupLabel?: string; avatarHtml?: string };
     const composerMembers = (activeGroup?.members ?? []).map((m) => ({
       key: m,
       alias: resolveMemberMeta(state, m).alias,
@@ -19677,7 +19739,8 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
             .map((m) => ({ key: m }))
         )
       : [];
-    const seenMentionKeys = new Set<string>();
+    // 1.0.63: TIDAK ada dedup mention. Dua akun nama sama (Bella)
+    // tampil dua baris Bella 1 / Bella 2 dengan avatar masing-masing.
     const mentionCandidates: MentionCandidate[] = activeGroup
       ? [
           {
@@ -19690,12 +19753,6 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
             activeGroup.members.map((m) => ({ key: m }))
           ).flatMap((cat) =>
             cat.items
-              .filter(({ key: m }) => {
-                const dedupKey = `${resolveMemberMeta(state, m).alias.trim().toLowerCase()}|${memberProviderTag(m.providerId)}`;
-                if (seenMentionKeys.has(dedupKey)) return false;
-                seenMentionKeys.add(dedupKey);
-                return true;
-              })
               .map(({ key: m }) => {
               const meta = resolveMemberMeta(state, m);
               const tag = memberProviderTag(m.providerId);
@@ -19719,6 +19776,7 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
                       : cat.label,
                 insert: disambig,
                 groupLabel: cat.label,
+                avatarHtml: renderMemberAvatarNode(state, meta.acc, meta.alias, "mini", meta.ext?.kind),
               };
             })
           ),
@@ -19861,7 +19919,7 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
               data-mention-idx="${i}"
               type="button"
             >
-              <span class="group-mention-item-label">${c.groupLabel ? "@" : ""}${escapeHtml(c.label)}</span>
+              ${c.avatarHtml ?? ""}<span class="group-mention-item-label">${c.groupLabel ? "@" : ""}${escapeHtml(c.label)}</span>
               <span class="group-mention-item-sub">${escapeHtml(c.sub)}</span>
             </button>
           `;
@@ -22834,6 +22892,15 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
       const targetPid = resolveElementProviderId(btn, provider.id);
       const enabled = btn.dataset.lightweightEnabled !== "1";
       cueStageError = "";
+      // 1.0.63 QC Owner: toggle Mode Ringan seketika target 10 ms.
+      // Ikon + keadaan lokal berubah frame yang sama, backend
+      // menyusul di latar, gagal = revert. Semua akun/provider.
+      btn.classList.toggle("active", enabled);
+      btn.dataset.lightweightEnabled = enabled ? "1" : "0";
+      const accOpt = snapshot?.accounts.find(
+        (a) => a.providerId === targetPid && a.uuid === uuid
+      );
+      if (accOpt) accOpt.lightweightChat = enabled;
       const ok = await callCommand("set_account_lightweight_chat", {
         providerId: targetPid,
         uuid,
@@ -22845,6 +22912,11 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
          pindah permukaan: Web = tutup Ringan lalu buka halaman web
          akunnya; Ringan dari panggung web = buka halaman Ringan.
          Asal ruangan dipertahankan persis. */
+      if (!ok) {
+        btn.classList.toggle("active", !enabled);
+        btn.dataset.lightweightEnabled = enabled ? "0" : "1";
+        if (accOpt) accOpt.lightweightChat = !enabled;
+      }
       if (ok && !enabled && modal.kind === "cue-auth" && modal.uuid === uuid) {
         const asal = zvAccountOrigin;
         await setModal({ kind: "none" });

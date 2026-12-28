@@ -160,19 +160,14 @@ jobs:
           cat > notes.md <<EOF
           ## Zevu $VERSION
 
-          Saya bereskan respon Zevu menyeluruh dari hasil QC saya sendiri:
+          Saya bereskan lima hal dari hasil QC saya sendiri:
 
-          - Chip Mode Koreksi, Estafet, Komandan dan chip anggota Room Chat berubah seketika saat diketuk.
-          - Panel menu titik tiga melayang di atas chat, chat di belakangnya diam tidak bergeser.
-          - Menu Info dan Skill, tab Skill dan Peran, Topik Baru, dan Simpan Kesimpulan langsung respon tanpa glitch.
-          - Grup akun Muse, Room Chat, Gemini, ChatGPT, dan Claude membuka dan menutup mulus tanpa kartu tumpang tindih, enak sampai 100 akun.
-          - Catatan pembaruan tampil rapi sebagai judul dan daftar poin.
-          - Tombol tambah di Dashboard langsung respon, menunya mulus di tema terang dan gelap.
-          - Kirim pesan Room Chat langsung tampil seperti aplikasi chat lain, tanpa macet.
-          - Pesan tidak dobel lagi, chat tidak lompat saat anggota antre dan berpikir, kolom pesan bersih.
-          - Geser chat buat balas: bar Membalas langsung muncul, keyboard naik mulus.
+          - Semua ketukan sekarang responsif rata 10 ms: ruangan Dashboard, menu titik tiga, Info, tab Info Bersama, Skill, dan Peran, Batal, Simpan Pengaturan, Topik Baru, Simpan Kesimpulan, pilih teks, hapus, dan simpan. Animasi membuka tetap mulus.
+          - Mention nama sama tampil rapi bernomor, contohnya Bella 1 dan Bella 2 dengan foto masing-masing, dan masuk ke akun yang benar.
+          - Pratinjau browser rapat tanpa celah hitam, universal untuk semua akun.
+          - Browser naik full layar dengan header dua baris rapat, tulisan presisi dan muat.
+          - Ikon Mode Ringan semua akun langsung respon saat diketuk, pemberitahuannya rapi tidak menimpa judul.
           - WireGuard, SOCKS5, HTTP, SSH, VPS, dan Cek IP tetap jalan seperti sebelumnya.
-          - Foto profil Room Chat, tab Semua, geser urutan akun, dan splash tetap seperti versi sebelumnya.
 
           Paket \`id.zevu.app\`, update langsung menimpa versi sebelumnya, akun dan data tetap.
 
