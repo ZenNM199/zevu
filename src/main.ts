@@ -14923,7 +14923,7 @@ function renderNativeDirectStageCard(
             : avatarHtml
         }
         <div class="cue-stage-heading">
-          <div class="placeholder-title">${escapeHtml(nama)}</div>
+          <div class="placeholder-title">${escapeHtml(localizeAccountAlias(acc.alias))}</div>
           ${authBadge}
         </div>
         <div class="placeholder-desc">
@@ -15024,7 +15024,7 @@ function renderNativeDirectStageCard(
         ${isModal ? `<div class="cue-modal-top"><span class="cue-modal-title">${tHtml("muse_account")}</span><button id="modal-cancel-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("close")}">✕</button></div>` : ""}
         ${avatarHtml}
         <div class="cue-stage-heading">
-          <div class="placeholder-title">${escapeHtml(nama)}</div>
+          <div class="placeholder-title">${escapeHtml(localizeAccountAlias(acc.alias))}</div>
           ${authBadge}
         </div>
         <div class="placeholder-desc">
@@ -15063,7 +15063,7 @@ function renderNativeDirectStageCard(
       ${isModal ? `<div class="cue-modal-top"><span class="cue-modal-title">${tHtml("muse_account_1fd376")}</span><button id="modal-cancel-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("close")}">✕</button></div>` : ""}
       ${avatarHtml}
       <div class="cue-stage-heading">
-        <div class="placeholder-title">${escapeHtml(nama)}</div>
+        <div class="placeholder-title">${escapeHtml(localizeAccountAlias(acc.alias))}</div>
         ${authBadge}
       </div>
       <div class="placeholder-desc">
