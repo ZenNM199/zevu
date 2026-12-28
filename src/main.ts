@@ -9224,6 +9224,15 @@ function zvTampilEditorFoto(nama: string, simpan: (data: string) => boolean, img
     void zvPushSwitcher();
   });
 }
+document.addEventListener("pointerdown", (e) => {
+  const t = e.target as HTMLElement | null;
+  const el = t?.closest<HTMLElement>("button, .wx-mob-chat-row, .account-row, .group-row, [role='tab'], .zv-pick");
+  if (!el || (el as HTMLButtonElement).disabled) return;
+  el.classList.add("zv-pressed");
+  const lepas = () => { el.classList.remove("zv-pressed"); document.removeEventListener("pointerup", lepas); document.removeEventListener("pointercancel", lepas); };
+  document.addEventListener("pointerup", lepas);
+  document.addEventListener("pointercancel", lepas);
+}, true);
 document.addEventListener("click", (e) => {
   const t = e.target as HTMLElement | null;
   const btn = t?.closest<HTMLElement>("[data-zv-foto],[data-zv-foto-bawaan]");
@@ -16391,10 +16400,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           <button id="mobile-group-tools-toggle-btn" class="wx-hdr-btn icon-only ${mobileGroupToolsOpen ? "active" : ""}" type="button" title="${tHtml("members_and_tools")}">${ICON_MORE_DOTS}</button>
         </div>
       </div>
-      ${
-        mobileGroupToolsOpen
-          ? `
-        <div class="wx-mob-group-tools-drawer">
+      <div class="wx-mob-group-tools-drawer" ${mobileGroupToolsOpen ? "" : "hidden"}>
           <div class="group-member-bar">
             ${groupByMemberCategory(state, memberEntries)
               .map(
@@ -16452,9 +16458,6 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
             }
           </div>
         </div>
-      `
-          : ""
-      }
     </div>
   `;
 
@@ -18187,9 +18190,11 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
     render();
   });
 
-  document.querySelector("#mobile-group-tools-toggle-btn")?.addEventListener("click", () => {
+  document.querySelector("#mobile-group-tools-toggle-btn")?.addEventListener("click", (ev) => {
     mobileGroupToolsOpen = !mobileGroupToolsOpen;
-    zvUrgent(() => rerenderPreservingScroll());
+    const drawer = document.querySelector<HTMLElement>(".wx-mob-group-tools-drawer");
+    if (drawer) drawer.hidden = !mobileGroupToolsOpen;
+    (ev.currentTarget as HTMLElement).classList.toggle("active", mobileGroupToolsOpen);
   });
 
   document.querySelectorAll<HTMLElement>("[data-provider]").forEach((btn) => {
