@@ -1993,6 +1993,65 @@ function zvUrgent(fn: () => void): void {
   zvUrgentRenders += 1;
   try { fn(); } finally { zvUrgentRenders -= 1; }
 }
+/* 1.0.64 bagian D: patch-dulu. Inventaris handler membuktikan
+   331 dari 425 site ketuk render/await backend sebelum feedback
+   apa pun; klaim lama "semua 10ms" salah. Pola perbaikannya:
+   patch DOM kecil (aktif/sibuk/toast/bubble) di tugas ketuk yang
+   sama, render penuh menyusul frame berikutnya (double rAF =
+   patch sempat terlukis dulu), await backend sesudah feedback
+   kelihatan, gagal = render dari snapshot lama memulihkan. */
+function zvFrameBerikut(fn: () => void): void {
+  requestAnimationFrame(() => requestAnimationFrame(fn));
+}
+function zvRenderBerikut(): void {
+  zvFrameBerikut(() => zvUrgent(() => render()));
+}
+function zvRerenderBerikut(): void {
+  zvFrameBerikut(() => zvUrgent(() => rerenderPreservingScroll()));
+}
+/* State aktif chip/tab dipindah di DOM seketika, nol render. */
+function zvPatchAktif(el: HTMLElement, selector: string): void {
+  document.querySelectorAll<HTMLElement>(selector).forEach((x) => {
+    const on = x === el;
+    x.classList.toggle("active", on);
+    if (x.hasAttribute("aria-selected")) x.setAttribute("aria-selected", String(on));
+    if (x.hasAttribute("aria-pressed")) x.setAttribute("aria-pressed", String(on));
+  });
+}
+/* State sibuk visual sebelum await backend; fungsi baliknya
+   membersihkan. Nol disabled: perilaku handler tidak berubah. */
+function zvSibuk(el: HTMLElement | null | undefined): () => void {
+  if (!el) return () => {};
+  el.classList.add("zv-busy");
+  el.setAttribute("aria-busy", "true");
+  return () => {
+    el.classList.remove("zv-busy");
+    el.removeAttribute("aria-busy");
+  };
+}
+/* Toast sisip DOM tanpa render (showInlineNotice me-render).
+   Render berikutnya menggantinya dari snapshot.notice seperti
+   biasa; tanpa render ia hilang sendiri. */
+function zvToastDom(text: string): void {
+  let el = document.querySelector<HTMLElement>("#wx-top-toast");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "wx-top-toast";
+    (document.querySelector(".wx-mobile, .wx-desktop") ?? document.body).appendChild(el);
+  }
+  el.className = "wx-top-toast zevu-toast-in is-info";
+  el.setAttribute("role", "status");
+  el.setAttribute("aria-live", "polite");
+  el.innerHTML = '<span class="wx-top-toast-dot" aria-hidden="true"></span><span class="wx-top-toast-text"></span>';
+  const teks = el.querySelector<HTMLElement>(".wx-top-toast-text");
+  if (teks) teks.textContent = text;
+  const simpul = el;
+  window.setTimeout(() => {
+    if (simpul.isConnected && simpul.querySelector(".wx-top-toast-text")?.textContent === text) {
+      simpul.remove();
+    }
+  }, 2800);
+}
 function zvHoldRender(maxMs = 420): () => void {
   zvAnimHolds += 1;
   let done = false;
@@ -2798,7 +2857,11 @@ document.addEventListener("click", (e) => {
   const b = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-zv-banner-ip]");
   if (!b) return;
   const id = b.dataset.zvBannerIp ?? "";
-  void runIpPopupCheck(id === "__langsung" ? null : vpsProfileById(id));
+  // Patch-dulu: tombol sibuk + toast sebelum probe backend.
+  const selesaiSibuk = zvSibuk(b);
+  zvToastDom(zvL("Mengecek IP…", "Checking IP…"));
+  void runIpPopupCheck(id === "__langsung" ? null : vpsProfileById(id))
+    .finally(() => selesaiSibuk());
 });
 /* Cek Zona Waktu Mode Ringan (Hermes 23 Des 2026): probe lokal di
    halaman latar akun itu sendiri lewat perintah native
@@ -2860,7 +2923,10 @@ async function runTimezonePopupCheck(uuid: string): Promise<void> {
 document.addEventListener("click", (e) => {
   const b = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-zv-banner-tz]");
   if (!b) return;
-  void runTimezonePopupCheck(b.dataset.zvBannerTz ?? "");
+  const selesaiSibuk = zvSibuk(b);
+  zvToastDom(zvL("Mengecek zona waktu…", "Checking time zone…"));
+  void runTimezonePopupCheck(b.dataset.zvBannerTz ?? "")
+    .finally(() => selesaiSibuk());
 });
 /* ===== 0.4.2 kunci layar akun Mode Ringan (QC HP Owner) =====
    Banner merah saja tidak cukup: tunnel putus tetapi halaman di
@@ -3643,7 +3709,10 @@ function bindVpsSettings(scope: ParentNode = document) {
       // utuh seketika semua arah (dulu yang lebih panjang terpotong
       // jembatan tinggi, yang pendek instan — asimetris video cc).
       void fromH;
-      zvUrgent(() => render());
+      // Patch-dulu: chip aktif pindah frame yang sama, detail
+      // menyusul render frame berikutnya.
+      zvPatchAktif(b, "[data-vps-chip]");
+      zvRenderBerikut();
     }));
   scope.querySelectorAll<HTMLButtonElement>("[data-vps-mode]").forEach((b) =>
     b.addEventListener("click", () => {
@@ -6493,6 +6562,20 @@ function zvGroupMessagesWithPending(group: GroupChatRecord): GroupChatMessage[] 
   }
   return pending.length ? [...deduped, ...pending.map((p) => p.msg)] : deduped;
 }
+/* Bubble optimistis Mode Ringan (bagian D): sama seperti grup,
+   pesan sendiri tampil seketika dan bertahan lewat render poll
+   sampai salinan backend-nya datang (baseline isi sama). */
+const zvPendingDirectMsgs: Record<string, ZvPendingGroupMsg[]> = {};
+function zvDirectMessagesWithPending(key: string, messages: GroupChatMessage[]): GroupChatMessage[] {
+  const pending = (zvPendingDirectMsgs[key] ?? []).filter((pend) => {
+    const same = messages.filter((m) => m.role === "user" && m.content === pend.msg.content).length;
+    return same <= pend.baseline;
+  });
+  if (pending.length !== (zvPendingDirectMsgs[key] ?? []).length) {
+    zvPendingDirectMsgs[key] = pending;
+  }
+  return pending.length ? [...messages, ...pending.map((pend) => pend.msg)] : messages;
+}
 const groupReplyToMsgId: Record<string, string | null> = {};
 const directReplyToMsgId: Record<string, string | null> = {};
 /* 0.2.3 Balas Room Chat: tekan lama (Balas+Salin, hanya dua) dan geser
@@ -6547,6 +6630,106 @@ function zvShowQuoteBarDom(
   });
   input.focus();
   return true;
+}
+
+/* 1.0.64 QC HP Owner 28 Des jam 8:17-8:21 malam WIB (video
+   a9bd59dd, 47c8e29e, c49c8b1f): ikon cari lemot banget, bar cari +
+   panel titik tiga bisa terbuka bersamaan, badge Info tertinggal.
+   Akar ikon cari: handler lama zvUrgent(rerenderPreservingScroll())
+   = bangun ulang seluruh ruangan (19 anggota + riwayat) + bind
+   semua listener hanya untuk menampilkan satu bar. Sekarang bar
+   selalu ada di DOM (hidden), ketuk ikon = toggle hidden saja,
+   nol render ruangan, target frame pertama 10 ms. Bar melayang
+   rapat di bawah header (absolute, opak) dan ruang pesan diberi
+   padding atas sebesar bar + scroll digeser sebesar yang sama di
+   frame yang sama: bubble tidak tertimpa bar dan posisi chat
+   tidak lompat buka-tutup berulang. Fokus preventScroll supaya
+   keyboard naik tanpa menggeser halaman menimpa kolom Pesan. */
+function zvCloseGroupToolsDom(): void {
+  mobileGroupToolsOpen = false;
+  const drawer = document.querySelector<HTMLElement>(".wx-mob-group-tools-drawer");
+  if (drawer) drawer.hidden = true;
+  document.querySelector("#mobile-group-tools-toggle-btn")?.classList.remove("active");
+}
+function zvSyncKnowledgeBadgeDom(count: number): void {
+  // Badge Info di latar tidak ikut segar pada jalur modal-saja
+  // (latar tidak disentuh), jadi angka badge disinkronkan langsung
+  // ke DOM: kosong = badge hilang seketika, isi = angka persis.
+  const btn = document.querySelector<HTMLElement>("#group-knowledge-btn");
+  if (!btn) return;
+  btn.classList.toggle("active", count > 0);
+  if (btn.classList.contains("knowledge-btn")) {
+    let badge = btn.querySelector<HTMLElement>(".count-badge");
+    if (count > 0) {
+      if (!badge) {
+        btn.insertAdjacentHTML("beforeend", '<span class="count-badge"></span>');
+        badge = btn.querySelector<HTMLElement>(".count-badge");
+      }
+      if (badge) badge.textContent = String(count);
+    } else if (badge) {
+      badge.remove();
+    }
+  } else {
+    btn.innerHTML = tHtml("knowledge", count > 0 ? ` (${count})` : "");
+  }
+}
+function zvSetSearchBarDom(kind: "group" | "direct", open: boolean): boolean {
+  const bar = document.querySelector<HTMLElement>(
+    kind === "group" ? "#group-search-bar" : "#direct-search-bar"
+  );
+  if (!bar) return false;
+  if (open && kind === "group") zvCloseGroupToolsDom(); // satu panel saja
+  const stage = bar.closest<HTMLElement>(".group-chat-stage, .cue-direct-modal");
+  const msgs = stage?.querySelector<HTMLElement>(":scope > .group-messages");
+  const padBefore = msgs ? parseFloat(getComputedStyle(msgs).paddingTop) || 0 : 0;
+  bar.hidden = !open;
+  stage?.classList.toggle("zv-search-open", open);
+  if (msgs) {
+    const padAfter = parseFloat(getComputedStyle(msgs).paddingTop) || 0;
+    if (padAfter !== padBefore) msgs.scrollTop += padAfter - padBefore;
+  }
+  const toggleBtn = document.querySelector<HTMLElement>(
+    kind === "group" ? "#group-search-toggle-btn" : "#direct-search-toggle-btn"
+  );
+  toggleBtn?.classList.toggle("active", open);
+  if (toggleBtn?.classList.contains("btn")) toggleBtn.classList.toggle("primary", open);
+  const input = bar.querySelector<HTMLInputElement>(".chat-search-input");
+  if (open) {
+    input?.focus({ preventScroll: true });
+  } else {
+    if (input) input.value = "";
+    const count = bar.querySelector<HTMLElement>(".chat-search-count");
+    if (count) count.hidden = true;
+    if (input && document.activeElement === input) input.blur();
+  }
+  return true;
+}
+function zvToggleSearchDom(kind: "group" | "direct"): void {
+  zvCancelSearchRender();
+  const wasOpen = kind === "group" ? groupSearchOpen : directSearchOpen;
+  const hadQuery = (kind === "group" ? groupSearchQuery : directSearchQuery).trim().length > 0;
+  const open = !wasOpen;
+  if (kind === "group") {
+    groupSearchOpen = open;
+    if (!open) groupSearchQuery = "";
+  } else {
+    directSearchOpen = open;
+    if (!open) directSearchQuery = "";
+  }
+  if (!zvSetSearchBarDom(kind, open)) {
+    zvUrgent(() => rerenderPreservingScroll());
+    return;
+  }
+  if (!open && hadQuery) {
+    // Daftar masih terfilter: bar hilang frame ini juga, daftar
+    // utuh dipulihkan render frame berikutnya (bukan menahan ketuk).
+    requestAnimationFrame(() => zvUrgent(() => rerenderPreservingScroll()));
+  }
+}
+function zvCloseSearchDom(kind: "group" | "direct"): void {
+  const wasOpen = kind === "group" ? groupSearchOpen : directSearchOpen;
+  if (!wasOpen) return;
+  zvToggleSearchDom(kind);
 }
 function zvStartReply(gid: string, mid: string): void {
   groupReplyToMsgId[gid] = mid;
@@ -9329,14 +9512,94 @@ function zvTampilEditorFoto(nama: string, simpan: (data: string) => boolean, img
     void zvPushSwitcher();
   });
 }
+/* 1.0.64 bagian D: FEEDBACK UNIVERSAL frame pertama, semua
+   kontrol tanpa kecuali. Satu delegasi pointerdown capture di
+   document: state tertekan (transform+opacity saja, composite)
+   dipasang sebelum handler klik mana pun jalan, nol render,
+   nol layout thrash. Menutup feedback visual 425/425 site
+   ketuk inventaris (click/pointerdown/keydown/touch) termasuk
+   kontrol yang handlernya render/await dulu. Animasi membuka
+   tetap; menutup tetap langsung hilang (kelas ini cuma state
+   tertekan, bukan animasi tutup). Dibersihkan pointerup/
+   cancel/keluar elemen/geser jauh (scroll/drag)/blur. */
+const ZV_PRESSED_SELECTOR =
+  "button, a[href], summary, label, select, " +
+  "input[type='checkbox'], input[type='radio'], input[type='range'], " +
+  "[role='button'], [role='tab'], [role='menuitem'], [role='option'], " +
+  "[role='switch'], [role='checkbox'], [role='radio'], " +
+  ".wx-mob-chat-row, .account-row, .group-row, .wx-chat-row, " +
+  ".wx-contact-row, .qq-group-item, .zv-pick, .zv-sheet-row, " +
+  "[data-switch-uuid], [data-select-group-id], [data-mobile-ext-chat-id], " +
+  "[data-desktop-ext-id], [data-jump-provider], [data-jump-hit-group], " +
+  "[data-jump-hit-provider], [class*='-chip'], [class*='-tab-btn'], " +
+  "[class*='-nav-item'], [class*='-menu-item'], [class*='-list-item']";
+const zvPressedByPointer = new Map<number, { el: HTMLElement; x: number; y: number }>();
+function zvPressedTarget(t: HTMLElement | null): HTMLElement | null {
+  if (!t || !(t instanceof Element)) return null;
+  // Kolom ketik bukan kontrol ketuk: jangan tekan composer.
+  const ketik = t.closest("textarea, input:not([type='checkbox']):not([type='radio']):not([type='range']), [contenteditable='true']");
+  if (ketik) return null;
+  const el = t.closest<HTMLElement>(ZV_PRESSED_SELECTOR);
+  if (el) return (el as HTMLButtonElement).disabled ? null : el;
+  // Cadangan universal: elemen cursor:pointer lain (div/span
+  // ber-handler tanpa kelas dikenal, termasuk yang dipancing/
+  // semi-sembunyi) tetap dapat feedback, asal bukan permukaan
+  // sebesar layar.
+  let cur: HTMLElement | null = t;
+  for (let i = 0; cur && i < 5; i += 1) {
+    if (getComputedStyle(cur).cursor === "pointer") {
+      const r = cur.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.width < window.innerWidth * 0.92 && r.height < window.innerHeight * 0.6) {
+        return cur;
+      }
+      return null;
+    }
+    cur = cur.parentElement;
+  }
+  return null;
+}
+function zvPressedClear(pointerId?: number): void {
+  if (pointerId === undefined) {
+    zvPressedByPointer.forEach(({ el }) => el.classList.remove("zv-pressed"));
+    zvPressedByPointer.clear();
+    return;
+  }
+  const rec = zvPressedByPointer.get(pointerId);
+  if (rec) rec.el.classList.remove("zv-pressed");
+  zvPressedByPointer.delete(pointerId);
+}
 document.addEventListener("pointerdown", (e) => {
-  const t = e.target as HTMLElement | null;
-  const el = t?.closest<HTMLElement>("button, .wx-mob-chat-row, .account-row, .group-row, [role='tab'], .zv-pick");
-  if (!el || (el as HTMLButtonElement).disabled) return;
+  const el = zvPressedTarget(e.target as HTMLElement | null);
+  if (!el) return;
   el.classList.add("zv-pressed");
-  const lepas = () => { el.classList.remove("zv-pressed"); document.removeEventListener("pointerup", lepas); document.removeEventListener("pointercancel", lepas); };
-  document.addEventListener("pointerup", lepas);
-  document.addEventListener("pointercancel", lepas);
+  zvPressedByPointer.set(e.pointerId, { el, x: e.clientX, y: e.clientY });
+}, true);
+document.addEventListener("pointerup", (e) => zvPressedClear(e.pointerId), true);
+document.addEventListener("pointercancel", (e) => zvPressedClear(e.pointerId), true);
+document.addEventListener("pointermove", (e) => {
+  const rec = zvPressedByPointer.get(e.pointerId);
+  if (rec && Math.hypot(e.clientX - rec.x, e.clientY - rec.y) > 12) {
+    zvPressedClear(e.pointerId); // scroll/drag: bukan ketuk lagi
+  }
+}, true);
+document.addEventListener("pointerout", (e) => {
+  const rec = zvPressedByPointer.get(e.pointerId);
+  if (rec && !(e.relatedTarget instanceof Node && rec.el.contains(e.relatedTarget))) {
+    zvPressedClear(e.pointerId); // jari/kursor keluar elemen
+  }
+}, true);
+document.addEventListener("scroll", () => zvPressedClear(), true);
+window.addEventListener("blur", () => zvPressedClear());
+/* Keyboard (10 site keydown inventaris): Enter/Spasi di kontrol
+   dapat state tertekan yang sama, lepas saat keyup. */
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const el = zvPressedTarget(e.target as HTMLElement | null);
+  if (el) el.classList.add("zv-pressed");
+}, true);
+document.addEventListener("keyup", (e) => {
+  const el = (e.target as HTMLElement | null)?.closest<HTMLElement>(".zv-pressed");
+  el?.classList.remove("zv-pressed");
 }, true);
 document.addEventListener("click", (e) => {
   const t = e.target as HTMLElement | null;
@@ -10457,9 +10720,18 @@ async function setModal(
     zvCloseMsgMenu();
     // Panel titik tiga melayang di atas modal: tutup seketika saat
     // modal apa pun membuka, nol frame tumpang tindih.
-    mobileGroupToolsOpen = false;
-    const toolsDrawer = document.querySelector<HTMLElement>(".wx-mob-group-tools-drawer");
-    if (toolsDrawer) toolsDrawer.hidden = true;
+    zvCloseGroupToolsDom();
+    // Bar cari juga satu permukaan dengan modal: tutup seketika,
+    // jangan tertinggal melayang di belakang/di atas modal Info.
+    if (groupSearchOpen || directSearchOpen) {
+      const hadQuery = groupSearchQuery.trim().length > 0 || directSearchQuery.trim().length > 0;
+      groupSearchOpen = false; groupSearchQuery = "";
+      directSearchOpen = false; directSearchQuery = "";
+      zvSetSearchBarDom("group", false);
+      zvSetSearchBarDom("direct", false);
+      // Daftar terfilter harus utuh lagi: latar disegarkan sekali.
+      if (hadQuery) zvLastBgSig = "";
+    }
   }
   if (prevKind === "cue-auth" && next.kind !== "cue-auth") {
     cueStageBusy = false;
@@ -14518,7 +14790,8 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
   const directChat: CueDirectChatRecord | undefined = (state.cueDirectChats ?? []).find(
     (c) => (c.providerId ?? "cue") === cfg.providerId && c.accountUuid === cfg.uuid
   );
-  const allMessages = directChat?.messages ?? [];
+  const draftKeyAwal = `${cfg.providerId}:${cfg.uuid}`;
+  const allMessages = zvDirectMessagesWithPending(draftKeyAwal, directChat?.messages ?? []);
   const q = directSearchQuery.trim().toLowerCase();
   const messages = q
     ? allMessages.filter(
@@ -14712,6 +14985,11 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
       `
       : "";
 
+  const directSearchBarHtml = `<div id="direct-search-bar" class="chat-search-bar" ${directSearchOpen ? "" : "hidden"}>
+              <input id="direct-search-input" class="chat-search-input" placeholder="${tHtml("search_messages_in_this_chat")}" value="${escapeHtml(directSearchQuery)}" />
+              <span class="chat-search-count" ${q ? "" : "hidden"}>${tHtml("matches", messages.length, allMessages.length)}</span>
+              <button id="direct-search-clear-btn" class="mini-link-btn" type="button">${tHtml("close")}</button>
+            </div>`;
   const headerHtml =
     !isMobile && !cfg.isModal
       ? `
@@ -14731,6 +15009,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
           ${cfg.extraHeaderActionsHtml}
           ${cfg.logoutBtnHtml ?? ""}
         </div>
+        ${directSearchBarHtml}
       </div>
       ${cfg.limitBannerHtml ?? ""}
       `
@@ -14755,24 +15034,16 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
           ${cfg.logoutBtnHtml ?? ""}
           ${cfg.isModal && !isMobile ? `<button id="modal-cancel-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("close")}">✕</button>` : ""}
         </div>
+        ${directSearchBarHtml}
       </div>
       ${cfg.limitBannerHtml ?? ""}
       `;
 
   return `
-    <${wrapTag} class="${wrapClass}" data-direct-provider="${escapeHtml(cfg.providerId)}" data-cue-uuid="${escapeHtml(cfg.uuid)}">
+    <${wrapTag} class="${wrapClass} ${directSearchOpen ? "zv-search-open" : ""}" data-direct-provider="${escapeHtml(cfg.providerId)}" data-cue-uuid="${escapeHtml(cfg.uuid)}">
       ${headerHtml}
       ${isMobile ? zvRouteBannerHtml(cfg.uuid) : ""}
       ${cfg.cueAgentBarHtml ?? ""}
-      ${
-        directSearchOpen
-          ? `<div class="chat-search-bar">
-              <input id="direct-search-input" class="chat-search-input" placeholder="${tHtml("search_messages_in_this_chat")}" value="${escapeHtml(directSearchQuery)}" />
-              ${q ? `<span class="chat-search-count">${tHtml("matches", messages.length, allMessages.length)}</span>` : ""}
-              <button id="direct-search-clear-btn" class="mini-link-btn" type="button">${tHtml("close")}</button>
-            </div>`
-          : ""
-      }
       ${cfg.drawerHtml ?? ""}
       ${cueStageError ? `<div class="update-error-box cue-direct-err" role="alert">${escapeHtml(zvHumanError(cueStageError))}</div>` : ""}
       <div class="group-messages" data-chat-scroll-key="direct:${escapeHtml(cfg.providerId)}:${escapeHtml(cfg.uuid)}">${msgsHtml}</div>
@@ -16739,6 +17010,11 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
     })
     .join("");
 
+  const groupSearchBarHtml = `<div id="group-search-bar" class="chat-search-bar" ${groupSearchOpen ? "" : "hidden"}>
+              <input id="group-search-input" class="chat-search-input" placeholder="${tHtml("search_group_messages_or_member_names")}" value="${escapeHtml(groupSearchQuery)}" />
+              <span class="chat-search-count" ${groupQ ? "" : "hidden"}>${tHtml("matches", visibleGroupMessages.length, activeGroup.messages.length)}</span>
+              <button id="group-search-clear-btn" class="mini-link-btn" type="button">${tHtml("close")}</button>
+            </div>`;
   const desktopImBadgesHtml = ""; // QQ/WeChat upstream dibuang
   const desktopHeaderHtml = `
     <div class="group-chat-header wx-group-header" data-wx-drag="1">
@@ -16755,6 +17031,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
         <button id="group-search-toggle-btn" class="wx-hdr-btn icon-only ${groupSearchOpen ? "active" : ""}" type="button" title="${tHtml("search_group_messages")}">${ICON_SEARCH}</button>
         <button id="group-knowledge-btn" class="wx-hdr-btn ${knowledgeCount > 0 ? "active" : ""}" type="button" title="${tHtml("shared_context_and_skills")}">${tHtml("knowledge", knowledgeCount > 0 ? ` (${knowledgeCount})` : "")}</button>
       </div>
+      ${groupSearchBarHtml}
     </div>
   `;
 
@@ -16874,21 +17151,13 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
             }
           </div>
         </div>
+      ${groupSearchBarHtml}
     </div>
   `;
 
   return `
-    <main class="group-chat-stage">
+    <main class="group-chat-stage ${groupSearchOpen ? "zv-search-open" : ""}">
       ${isMobile ? mobileHeaderHtml : desktopHeaderHtml}
-      ${
-        groupSearchOpen
-          ? `<div class="chat-search-bar">
-              <input id="group-search-input" class="chat-search-input" placeholder="${tHtml("search_group_messages_or_member_names")}" value="${escapeHtml(groupSearchQuery)}" />
-              ${groupQ ? `<span class="chat-search-count">${tHtml("matches", visibleGroupMessages.length, activeGroup.messages.length)}</span>` : ""}
-              <button id="group-search-clear-btn" class="mini-link-btn" type="button">${tHtml("close")}</button>
-            </div>`
-          : ""
-      }
       <div class="group-messages" data-chat-scroll-key="group:${escapeHtml(activeGroup.id)}">${msgsHtml}</div>
       <div class="group-composer ${!isMobile ? "wx-group-composer" : ""}">
         ${
@@ -17574,10 +17843,18 @@ function bindGroupMessageRegionEvents(
         msg.role === "user"
           ? t("user")
           : `[${resolveGroupMessageSenderName(state, msg)}]`;
-      await callCommand("append_group_shared_context", {
-        groupId: state.activeGroupId,
-        snippet: `${prefix}: ${msg.content.trim()}`,
-      });
+      // Patch-dulu: sibuk + toast sebelum await backend; gagal
+      // callCommand me-render notice dari snapshot lama.
+      const selesaiSibuk = zvSibuk(btn);
+      zvToastDom(zvL("Menyimpan ke konteks bersama…", "Saving to shared context…"));
+      try {
+        await callCommand("append_group_shared_context", {
+          groupId: state.activeGroupId,
+          snippet: `${prefix}: ${msg.content.trim()}`,
+        });
+      } finally {
+        selesaiSibuk();
+      }
     });
   });
 
@@ -17587,10 +17864,19 @@ function bindGroupMessageRegionEvents(
       const msgId = btn.dataset.retryMsgId;
       if (!msgId) return;
       delete groupApprovalInputDrafts[msgId];
-      await callCommand("retry_group_message", {
-        groupId: state.activeGroupId,
-        msgId,
-      });
+      // Patch-dulu: tombol sibuk + label … sebelum await backend.
+      const selesaiSibuk = zvSibuk(btn);
+      const labelLama = btn.textContent;
+      btn.textContent = "…";
+      try {
+        await callCommand("retry_group_message", {
+          groupId: state.activeGroupId,
+          msgId,
+        });
+      } finally {
+        selesaiSibuk();
+        if (btn.isConnected) btn.textContent = labelLama;
+      }
     });
   });
 
@@ -18152,19 +18438,27 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
   zvBindSearchInput(document.querySelector<HTMLInputElement>("#mobile-messages-search"),
     (v) => { mobileMessagesQuery = v; });
 
-  document.querySelector("#mobile-messages-search-clear")?.addEventListener("click", () => {
+  document.querySelector("#mobile-messages-search-clear")?.addEventListener("click", (ev) => {
     zvCancelSearchRender();
     mobileMessagesQuery = "";
-    rerenderPreservingScroll();
+    // Patch-dulu: kolom kosong + tombol Bersihkan hilang frame
+    // yang sama, daftar pulih render frame berikutnya.
+    const input = document.querySelector<HTMLInputElement>("#mobile-messages-search");
+    if (input) input.value = "";
+    (ev.currentTarget as HTMLElement).remove();
+    zvRerenderBerikut();
   });
 
   zvBindSearchInput(document.querySelector<HTMLInputElement>("#mobile-contact-search"),
     (v) => { mobileContactQuery = v; });
 
-  document.querySelector("#mobile-contact-search-clear")?.addEventListener("click", () => {
+  document.querySelector("#mobile-contact-search-clear")?.addEventListener("click", (ev) => {
     zvCancelSearchRender();
     mobileContactQuery = "";
-    rerenderPreservingScroll();
+    const input = document.querySelector<HTMLInputElement>("#mobile-contact-search");
+    if (input) input.value = "";
+    (ev.currentTarget as HTMLElement).remove();
+    zvRerenderBerikut();
   });
 
   document.querySelector("#mobile-goto-contacts-btn")?.addEventListener("click", () => {
@@ -18203,8 +18497,10 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
       setChatPlatformFilter(next);
       scrollOffsets["desktop:chats"] = 0;
       scrollOffsets["mobile:messages"] = 0;
-      render();
-      restoreScrollPosition();
+      // Patch-dulu: pill aktif pindah frame yang sama, daftar
+      // menyusul render frame berikutnya.
+      zvPatchAktif(btn, "[data-chat-filter]");
+      zvFrameBerikut(() => { zvUrgent(() => render()); restoreScrollPosition(); });
     });
   });
 
@@ -18523,11 +18819,19 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
-  document.querySelector("#drawer-group-clear-btn")?.addEventListener("click", async () => {
+  document.querySelector("#drawer-group-clear-btn")?.addEventListener("click", async (ev) => {
     const g =
       state.groupChats.find((x) => x.id === state.activeGroupId) ??
       state.groupChats[0];
-    if (g) await callCommand("clear_group_messages", { groupId: g.id });
+    if (!g) return;
+    const selesaiSibuk = zvSibuk(ev.currentTarget as HTMLElement);
+    document.querySelector<HTMLElement>(".group-messages")?.replaceChildren();
+    zvToastDom(zvL("Membersihkan pesan…", "Clearing messages…"));
+    try {
+      await callCommand("clear_group_messages", { groupId: g.id });
+    } finally {
+      selesaiSibuk();
+    }
   });
 
   document.querySelector("#drawer-group-delete-btn")?.addEventListener("click", async () => {
@@ -18605,7 +18909,7 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
       const target = ev.target as HTMLElement | null;
       if (
         target?.closest(
-          "button, a, input, textarea, select, [role='button'], [role='menu'], .wx-search-box, .wx-mode-seg, .wx-pane-toggle-group, .wx-col-resizer"
+          "button, a, input, textarea, select, [role='button'], [role='menu'], .wx-search-box, .chat-search-bar, .wx-mode-seg, .wx-pane-toggle-group, .wx-col-resizer"
         )
       ) {
         return;
@@ -18652,6 +18956,8 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelector("#mobile-group-tools-toggle-btn")?.addEventListener("click", (ev) => {
+    // Satu panel saja: buka titik tiga menutup bar cari seketika.
+    if (!mobileGroupToolsOpen) zvCloseSearchDom("group");
     mobileGroupToolsOpen = !mobileGroupToolsOpen;
     const drawer = document.querySelector<HTMLElement>(".wx-mob-group-tools-drawer");
     if (drawer) drawer.hidden = !mobileGroupToolsOpen;
@@ -18741,12 +19047,20 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
         mobileQuickMenuOpen = false;
       }
       mobileGroupListOpen = false;
+      // Patch-dulu: baris grup aktif+sibuk frame yang sama
+      // sebelum await backend; gagal render memulihkan.
+      zvPatchAktif(row, "[data-select-group-id]");
       if (gid === state.activeGroupId) {
-        render();
+        zvRenderBerikut();
         return;
       }
       forceChatScrollBottomKeys.add(`group:${gid}`);
-      await callCommand("select_group_chat", { groupId: gid });
+      const selesaiSibuk = zvSibuk(row);
+      try {
+        await callCommand("select_group_chat", { groupId: gid });
+      } finally {
+        selesaiSibuk();
+      }
     });
   });
 
@@ -18770,10 +19084,18 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
         msg.role === "user"
           ? t("user")
           : `[${resolveGroupMessageSenderName(state, msg)}]`;
-      await callCommand("append_group_shared_context", {
-        groupId: state.activeGroupId,
-        snippet: `${prefix}: ${msg.content.trim()}`,
-      });
+      // Patch-dulu: sibuk + toast sebelum await backend; gagal
+      // callCommand me-render notice dari snapshot lama.
+      const selesaiSibuk = zvSibuk(btn);
+      zvToastDom(zvL("Menyimpan ke konteks bersama…", "Saving to shared context…"));
+      try {
+        await callCommand("append_group_shared_context", {
+          groupId: state.activeGroupId,
+          snippet: `${prefix}: ${msg.content.trim()}`,
+        });
+      } finally {
+        selesaiSibuk();
+      }
     });
   });
 
@@ -18783,10 +19105,19 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
       const msgId = btn.dataset.retryMsgId;
       if (!msgId) return;
       delete groupApprovalInputDrafts[msgId];
-      await callCommand("retry_group_message", {
-        groupId: state.activeGroupId,
-        msgId,
-      });
+      // Patch-dulu: tombol sibuk + label … sebelum await backend.
+      const selesaiSibuk = zvSibuk(btn);
+      const labelLama = btn.textContent;
+      btn.textContent = "…";
+      try {
+        await callCommand("retry_group_message", {
+          groupId: state.activeGroupId,
+          msgId,
+        });
+      } finally {
+        selesaiSibuk();
+        if (btn.isConnected) btn.textContent = labelLama;
+      }
     });
   });
 
@@ -18977,31 +19308,29 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
-  document.querySelector("#group-clear-msgs-btn")?.addEventListener("click", async () => {
+  document.querySelector("#group-clear-msgs-btn")?.addEventListener("click", async (ev) => {
     if (!state.activeGroupId) return;
-    await callCommand("clear_group_messages", { groupId: state.activeGroupId });
+    // Patch-dulu optimistis: pesan hilang frame yang sama +
+    // toast; gagal callCommand me-render snapshot lama utuh.
+    const selesaiSibuk = zvSibuk(ev.currentTarget as HTMLElement);
+    document.querySelector<HTMLElement>(".group-messages")?.replaceChildren();
+    zvToastDom(zvL("Membersihkan pesan…", "Clearing messages…"));
+    try {
+      await callCommand("clear_group_messages", { groupId: state.activeGroupId });
+    } finally {
+      selesaiSibuk();
+    }
   });
 
   document.querySelector("#group-search-toggle-btn")?.addEventListener("click", () => {
-    zvCancelSearchRender();
-    groupSearchOpen = !groupSearchOpen;
-    if (!groupSearchOpen) {
-      groupSearchQuery = "";
-    }
-    zvUrgent(() => rerenderPreservingScroll());
-    if (groupSearchOpen) {
-      document.querySelector<HTMLInputElement>("#group-search-input")?.focus();
-    }
+    zvToggleSearchDom("group");
   });
 
   zvBindSearchInput(document.querySelector<HTMLInputElement>("#group-search-input"),
     (v) => { groupSearchQuery = v; });
 
   document.querySelector("#group-search-clear-btn")?.addEventListener("click", () => {
-    zvCancelSearchRender();
-    groupSearchOpen = false;
-    groupSearchQuery = "";
-    zvUrgent(() => rerenderPreservingScroll());
+    zvCloseSearchDom("group");
   });
 
   document.querySelector("#group-export-md-btn")?.addEventListener("click", () => {
@@ -19070,10 +19399,13 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
-  document.querySelector("#group-quote-clear-btn")?.addEventListener("click", () => {
+  document.querySelector("#group-quote-clear-btn")?.addEventListener("click", (ev) => {
     if (!state.activeGroupId) return;
     groupReplyToMsgId[state.activeGroupId] = null;
-    rerenderPreservingScroll();
+    // Patch-dulu: bar Membalas hilang di DOM frame yang sama,
+    // nol render ruangan; render berikutnya konsisten dari state.
+    (ev.currentTarget as HTMLElement).closest(".group-quote-bar")?.remove();
+    document.querySelector<HTMLTextAreaElement>("#group-chat-input")?.focus({ preventScroll: true });
   });
 
   document.querySelectorAll<HTMLButtonElement>("[data-copy-group-msg-id]").forEach((btn) => {
@@ -19179,7 +19511,22 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
     groupDrafts[gid] = "";
     groupTargets[gid] = [];
     groupAutoChannels[gid] = [];
-    await callCommand("start_group_new_topic", { groupId: gid, keepSharedContext });
+    // Patch-dulu optimistis: ruangan + kolom kosong frame yang
+    // sama, tombol konfirmasi sibuk, toast; gagal callCommand
+    // me-render snapshot lama utuh.
+    const selesaiSibuk = [
+      zvSibuk(document.querySelector<HTMLElement>("#group-new-topic-keep-btn")),
+      zvSibuk(document.querySelector<HTMLElement>("#group-new-topic-clean-btn")),
+    ];
+    document.querySelector<HTMLElement>(".group-messages")?.replaceChildren();
+    const inputTopik = document.querySelector<HTMLTextAreaElement>("#group-chat-input");
+    if (inputTopik) { inputTopik.value = ""; autoResizeComposerTextarea(inputTopik); }
+    zvToastDom(zvL("Memulai topik baru…", "Starting a new topic…"));
+    try {
+      await callCommand("start_group_new_topic", { groupId: gid, keepSharedContext });
+    } finally {
+      selesaiSibuk.forEach((f) => f());
+    }
   };
 
   document.querySelector("#group-new-topic-keep-btn")?.addEventListener("click", () => {
@@ -19204,12 +19551,10 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
     );
     const snippet = `${head}\n${lines.join("\n")}`.slice(0, 1800);
     // Badge Info naik seketika, backend menyusul di belakang.
-    const knowledgeBtn = document.querySelector<HTMLElement>("#group-knowledge-btn");
-    if (knowledgeBtn && !activeGroup.sharedContext?.trim()) {
-      knowledgeBtn.classList.add("active");
-      if (!knowledgeBtn.querySelector(".count-badge")) {
-        knowledgeBtn.insertAdjacentHTML("beforeend", '<span class="count-badge">1</span>');
-      }
+    if (!activeGroup.sharedContext?.trim()) {
+      zvSyncKnowledgeBadgeDom(
+        1 + (activeGroup.sharedSkills ?? []).filter((sk) => sk.enabled).length
+      );
     }
     await callCommand("append_group_shared_context", {
       groupId: state.activeGroupId,
@@ -19461,7 +19806,16 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (idx >= 0 && idx < arr.length) {
         arr.splice(idx, 1);
         groupAttachedFiles[gid] = arr;
-        rerenderPreservingScroll();
+        // Patch-dulu: kartu lampiran hilang di DOM frame yang
+        // sama, nol render ruangan; idx tombol sisa dinomori
+        // ulang supaya hapus berikutnya tetap tepat sasaran.
+        const tray = btn.closest<HTMLElement>(".composer-attach-tray");
+        btn.closest(".composer-attach-img-card, .composer-attach-file-card")?.remove();
+        if (tray) {
+          const sisa = tray.querySelectorAll<HTMLButtonElement>("[data-remove-group-attach-idx]");
+          if (!sisa.length) tray.remove();
+          sisa.forEach((b, i) => { b.dataset.removeGroupAttachIdx = String(i); });
+        }
       }
     });
   });
@@ -20171,7 +20525,18 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
   bindVpsSettings();
   bindZevuPickers();
   bindZevuSync();
-  document.querySelector("#modal-route-add-vps")?.addEventListener("click", async () => {
+  document.querySelector("#modal-route-add-vps")?.addEventListener("click", async (ev) => {
+    // Patch-dulu: tombol sibuk + toast sebelum refreshVpsProfiles
+    // /setModal yang await backend.
+    const selesaiSibukRoute = zvSibuk(ev.currentTarget as HTMLElement);
+    zvToastDom(zvL("Membuka menu VPS…", "Opening VPS menu…"));
+    try {
+      await zvRouteAddVpsInner();
+    } finally {
+      selesaiSibukRoute();
+    }
+  });
+  async function zvRouteAddVpsInner() {
     // Draft akun disimpan utuh: tombol kembali di menu VPS (atau Back
     // HP) membalikkan form yang sama, nama, jalur, dan cookie tidak
     // hilang. Desktop tetap modal Setting karena tidak ada nav bawah.
@@ -20198,7 +20563,7 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
     vpsFormOpen = true;
     await setModal({ kind: "none" });
     zvBukaMenuVps();
-  });
+  }
   document.querySelectorAll<HTMLButtonElement>("[data-settings-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (modal.kind !== "settings" || modal.saving) return;
@@ -20206,9 +20571,12 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (!nextTab || modal.tab === nextTab) return;
       modal.tab = nextTab;
       modalInnerScrollTops[".settings-tab-body"] = 0;
-      render();
-      const bodyEl = document.querySelector<HTMLElement>(".settings-tab-body");
-      if (bodyEl) bodyEl.scrollTop = 0;
+      zvPatchAktif(btn, "[data-settings-tab]");
+      zvFrameBerikut(() => {
+        zvUrgent(() => render());
+        const bodyEl = document.querySelector<HTMLElement>(".settings-tab-body");
+        if (bodyEl) bodyEl.scrollTop = 0;
+      });
     });
   });
 
@@ -20384,31 +20752,34 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
     modal.error = undefined;
   });
 
-  document.querySelector("#sync-tab-lan")?.addEventListener("click", () => {
+  document.querySelector("#sync-tab-lan")?.addEventListener("click", (ev) => {
     if (modal.kind !== "sync") return;
     modal.tab = "lan";
     modal.error = undefined;
     modal.copyHint = undefined;
     modal.webdavHint = undefined;
-    render();
+    zvPatchAktif(ev.currentTarget as HTMLElement, ".sync-tab-btn");
+    zvRenderBerikut();
   });
 
-  document.querySelector("#sync-tab-webdav")?.addEventListener("click", () => {
+  document.querySelector("#sync-tab-webdav")?.addEventListener("click", (ev) => {
     if (modal.kind !== "sync") return;
     modal.tab = "webdav";
     modal.error = undefined;
     modal.copyHint = undefined;
     modal.webdavHint = undefined;
-    render();
+    zvPatchAktif(ev.currentTarget as HTMLElement, ".sync-tab-btn");
+    zvRenderBerikut();
   });
 
-  document.querySelector("#sync-tab-file")?.addEventListener("click", () => {
+  document.querySelector("#sync-tab-file")?.addEventListener("click", (ev) => {
     if (modal.kind !== "sync") return;
     modal.tab = "file";
     modal.error = undefined;
     modal.copyHint = undefined;
     modal.webdavHint = undefined;
-    render();
+    zvPatchAktif(ev.currentTarget as HTMLElement, ".sync-tab-btn");
+    zvRenderBerikut();
   });
 
   const buildCloudRequestConfig = (cur: Extract<typeof modal, { kind: "sync" }>) => ({
@@ -21985,23 +22356,12 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
     };
 
     document.querySelector("#direct-search-toggle-btn")?.addEventListener("click", () => {
-      zvCancelSearchRender();
-      directSearchOpen = !directSearchOpen;
-      if (!directSearchOpen) {
-        directSearchQuery = "";
-      }
-      zvUrgent(() => rerenderPreservingScroll());
-      if (directSearchOpen) {
-        document.querySelector<HTMLInputElement>("#direct-search-input")?.focus();
-      }
+      zvToggleSearchDom("direct");
     });
     zvBindSearchInput(document.querySelector<HTMLInputElement>("#direct-search-input"),
       (v) => { directSearchQuery = v; });
     document.querySelector("#direct-search-clear-btn")?.addEventListener("click", () => {
-      zvCancelSearchRender();
-      directSearchOpen = false;
-      directSearchQuery = "";
-      zvUrgent(() => rerenderPreservingScroll());
+      zvCloseSearchDom("direct");
     });
     document.querySelector("#direct-export-md-btn")?.addEventListener("click", () => {
       const chat = (state.cueDirectChats ?? []).find(
@@ -22120,7 +22480,15 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
         if (idx >= 0 && idx < arr.length) {
           arr.splice(idx, 1);
           directAttachedFiles[activeDraftKey] = arr;
-          rerenderPreservingScroll();
+          // Patch-dulu: kartu hilang di DOM frame yang sama, nol
+          // render ruangan; idx sisa dinomori ulang.
+          const tray = btn.closest<HTMLElement>(".composer-attach-tray");
+          btn.closest(".composer-attach-img-card, .composer-attach-file-card")?.remove();
+          if (tray) {
+            const sisa = tray.querySelectorAll<HTMLButtonElement>("[data-remove-attach-idx]");
+            if (!sisa.length) tray.remove();
+            sisa.forEach((b, i) => { b.dataset.removeAttachIdx = String(i); });
+          }
         }
       });
     });
@@ -22544,7 +22912,49 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
       cueDirectSending = true;
       cueStageError = "";
       forceChatScrollBottomKeys.add(directScrollKey);
-      rerenderPreservingScroll();
+      // Patch-dulu seperti kirim grup: bubble sendiri + kolom
+      // kosong frame yang sama, nol render ruangan sebelum await.
+      const baselineDirect = ((snapshot?.cueDirectChats ?? [])
+        .find((c) => (c.providerId ?? "cue") === activeDirectPid && c.accountUuid === activeCueUuid)
+        ?.messages ?? []).filter((m) => m.role === "user" && m.content === text).length;
+      const pendingDirectId = `local:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+      (zvPendingDirectMsgs[activeDraftKey] ??= []).push({
+        baseline: baselineDirect,
+        msg: {
+          id: pendingDirectId,
+          role: "user",
+          sender: null,
+          senderName: "",
+          content: text,
+          createdAtMs: Date.now(),
+          status: "done",
+          targets: [],
+          error: null,
+          replyToId,
+        },
+      });
+      cueDirectDrafts[activeDraftKey] = "";
+      directAttachedFiles[activeDraftKey] = [];
+      if (cueDirectInput) {
+        cueDirectInput.value = "";
+        autoResizeComposerTextarea(cueDirectInput);
+        cueDirectInput.closest(".composer-input-box")
+          ?.querySelectorAll(".group-quote-bar, .composer-attach-tray")
+          .forEach((el) => el.remove());
+      }
+      const msgsEl = document.querySelector<HTMLElement>(
+        `.group-messages[data-chat-scroll-key="${directScrollKey}"]`
+      );
+      if (msgsEl) {
+        msgsEl.querySelector(".group-empty-chat")?.remove();
+        const tmpBubble = document.createElement("div");
+        tmpBubble.innerHTML = `<div class="group-msg user" data-msg-id="${pendingDirectId}"><div class="group-msg-user-col"><div class="group-bubble user"><div class="group-msg-text md-rendered">${renderMessageTextWithMentions(text, [])}</div></div></div>${renderUserAvatarHtml()}</div>`;
+        const bubbleEl = tmpBubble.firstElementChild;
+        if (bubbleEl) msgsEl.appendChild(bubbleEl);
+        msgsEl.scrollTop = msgsEl.scrollHeight;
+      }
+      const selesaiSibukKirim = zvSibuk(document.querySelector<HTMLElement>("#cue-direct-send-btn"));
+      let kirimOk = false;
       try {
         snapshot = await invoke<ManagerSnapshot>("send_direct_message", {
           providerId: activeDirectPid,
@@ -22553,22 +22963,36 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
           attachments: uploadAttachments.length > 0 ? uploadAttachments : undefined,
           replyToId,
         });
+        kirimOk = true;
         forceChatScrollBottomKeys.add(directScrollKey);
-        cueDirectDrafts[activeDraftKey] = "";
-        directAttachedFiles[activeDraftKey] = [];
       } catch (err) {
         cueStageError = zvHumanError(err);
         if (!directReplyToMsgId[activeDraftKey] && replyToId) {
           directReplyToMsgId[activeDraftKey] = replyToId;
         }
       } finally {
+        selesaiSibukKirim();
         cueDirectSending = false;
+        if (!kirimOk) {
+          // Gagal: bubble optimistis dicabut, draf+lampiran pulih.
+          zvPendingDirectMsgs[activeDraftKey] = (zvPendingDirectMsgs[activeDraftKey] ?? [])
+            .filter((pend) => pend.msg.id !== pendingDirectId);
+          if (!cueDirectDrafts[activeDraftKey] && baseText) {
+            cueDirectDrafts[activeDraftKey] = baseText;
+          }
+          if ((directAttachedFiles[activeDraftKey] ?? []).length === 0 && files.length > 0) {
+            directAttachedFiles[activeDraftKey] = files;
+          }
+        }
         rerenderPreservingScroll();
       }
     };
-    document.querySelector("#direct-quote-clear-btn")?.addEventListener("click", () => {
+    document.querySelector("#direct-quote-clear-btn")?.addEventListener("click", (ev) => {
       directReplyToMsgId[activeDraftKey] = null;
-      zvUrgent(() => rerenderPreservingScroll());
+      // Patch-dulu: bar Membalas hilang di DOM frame yang sama,
+      // nol render ruangan.
+      (ev.currentTarget as HTMLElement).closest(".group-quote-bar")?.remove();
+      cueDirectInput?.focus({ preventScroll: true });
     });
 
     autoResizeComposerTextarea(cueDirectInput);
@@ -23140,7 +23564,16 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
       const uuid = row.dataset.switchUuid;
       if (!uuid) return;
       const targetPid = resolveElementProviderId(row, provider.id);
-      await openAccountSession(targetPid, uuid);
+      // Patch-dulu: baris tujuan sibuk sebelum await switch;
+      // gagal baris pulih apa adanya.
+      const selesaiSibuk = zvSibuk(row);
+      row.classList.add("switching");
+      try {
+        await openAccountSession(targetPid, uuid);
+      } finally {
+        selesaiSibuk();
+        if (row.isConnected) row.classList.remove("switching");
+      }
     });
   });
 
@@ -24048,8 +24481,12 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
         const prevHeight = (prevCard?.getBoundingClientRect().height ?? 0) / zevuZoomFactor();
         modal.tab = nextTab;
         modal.error = undefined;
-        // Mendesak: penahan render animasi modal (520ms) tidak boleh
-        // membuat tab Skill/Peran delay dan glitch tumpang tindih.
+        // Patch-dulu: tab aktif pindah frame yang sama; render
+        // mendesak menyusul frame berikut (penahan render animasi modal (520ms)
+        // tidak boleh membuat tab Skill/Peran delay)
+        // dan glitch tumpang tindih.
+        zvPatchAktif(btn, "[data-knowledge-tab]");
+        await new Promise<void>((resolve) => zvFrameBerikut(resolve));
         zvUrgent(() => render());
         if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
           const soft = ZEVU_IN;
@@ -25315,6 +25752,12 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
         }
       }
       if (saved && modal === currentModal) {
+        // Info dikosongkan + Simpan: badge Info hilang seketika
+        // (jalur modal-saja tidak menyegarkan latar ruangan).
+        zvSyncKnowledgeBadgeDom(
+          (currentModal.contextDraft.trim() ? 1 : 0) +
+            currentModal.skillsDraft.filter((sk) => sk.enabled).length
+        );
         await animateKnowledgeModalOut();
         await setModal({ kind: "none" });
       }
@@ -25785,7 +26228,8 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (!next) return;
       dashboardStatusFilter = next;
       modal.statusFilter = next;
-      render();
+      zvPatchAktif(btn, "[data-dash-status]");
+      zvRenderBerikut();
     });
   });
   document.querySelectorAll<HTMLButtonElement>("[data-dash-provider]").forEach((btn) => {
@@ -25794,7 +26238,8 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
       const next = btn.dataset.dashProvider ?? "all";
       dashboardProviderFilter = next;
       modal.providerFilter = next;
-      render();
+      zvPatchAktif(btn, "[data-dash-provider]");
+      zvRenderBerikut();
     });
   });
   document.querySelector("#dash-refresh-all-btn")?.addEventListener("click", () => {
@@ -25952,13 +26397,16 @@ async function bootstrap(): Promise<void> {
       mobileQuickMenuOpen = false;
       mobileGroupToolsOpen = false;
       mobileGroupListOpen = true;
+      // Patch-dulu: tab aktif pindah frame yang sama.
+      zvPatchAktif(tabBtn, "[data-mobile-tab]");
       // QC 9: ketukan tab Owner TIDAK pernah antre penahan animasi.
       // Dulu pindah tab memegang penahan 640ms dan render() ketukan
       // berikutnya ikut ditahan + jadwal latar 180ms = delay sampai
       // ~0,8 dtk lalu layar loncat beranimasi di atas rasa diam
       // (ghost tumpang tindih). Di Zevu asli render tab selalu
-      // langsung; penahan di sini cuma buat render latar.
-      zvUrgent(() => render());
+      // langsung; penahan di sini cuma buat render latar. Render
+      // tab menyusul frame berikutnya sesudah patch aktif terlukis.
+      zvRenderBerikut();
       if (next === "vps") {
         void refreshVpsProfiles().then(() => { if (mobileTab === "vps") render(); });
       }
@@ -26849,9 +27297,7 @@ function bindImChannelEvents(): void {}
         return true;
       }
       if (directSearchOpen) {
-        directSearchOpen = false;
-        directSearchQuery = "";
-        rerenderPreservingScroll();
+        zvCloseSearchDom("direct");
         return true;
       }
     }
@@ -26872,14 +27318,11 @@ function bindImChannelEvents(): void {}
         );
       if (showGroupStage) {
         if (mobileGroupToolsOpen) {
-          mobileGroupToolsOpen = false;
-          rerenderPreservingScroll();
+          zvCloseGroupToolsDom();
           return true;
         }
         if (groupSearchOpen) {
-          groupSearchOpen = false;
-          groupSearchQuery = "";
-          rerenderPreservingScroll();
+          zvCloseSearchDom("group");
           return true;
         }
         mobileGroupToolsOpen = false;

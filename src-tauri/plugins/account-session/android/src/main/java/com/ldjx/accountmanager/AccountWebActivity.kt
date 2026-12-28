@@ -1321,10 +1321,28 @@ class AccountWebActivity : AppCompatActivity() {
         // disisipkan/dihapus (React pemilik DOM-nya), hanya teks
         // tombol/judul diganti di simpul teks yang sama. Hentikan,
         // tutup, dan modal tidak disentuh handler/pointer-events-nya.
-        // Tinggi penuh hanya kalau kartu memang panel layar penuh
-        // (lebar >=92% dan tinggi >=50% layar); kartu pratinjau kecil
-        // di aliran chat cuma dirapatkan kepalanya. Kartu hilang =
-        // semua style dipulihkan persis dari cssText aslinya.
+        // Tinggi penuh hanya kalau kartu memang panel layar penuh;
+        // kartu pratinjau kecil di aliran chat cuma dirapatkan
+        // kepalanya. Kartu hilang = semua style dipulihkan persis
+        // dari cssText aslinya.
+        // KEGAGALAN 1.0.63 (video HP Owner 310163a2, kartu tidak
+        // berubah sama sekali): pindai lama menolak diam-diam di
+        // banyak gerbang berurutan SEBELUM ganti teks sempat jalan
+        // -- judul dicari di dalam leluhur bersama kedua tombol
+        // (bisa kartu utuh), lalu kepala=leluhur itu dan guard
+        // tinggi kepala >45% layar menolak; judul tidak cocok pola
+        // jangkar lama juga menolak; lebar kepala <50% layar juga;
+        // tombol harus teks persis; leluhur bersama dibatasi 8
+        // tingkat. Sekarang: "Kontrol" diganti paling dulu tanpa
+        // syarat layout, tombol dikenali persis/contains/span
+        // anak/aria-label, judul/status opsional pola contains,
+        // tidak ada guard tinggi/lebar kepala, dan tiap tahap
+        // layout (kartu, header, tombol, wadah kanvas, tab) jalan
+        // sendiri-sendiri -- satu tahap gagal tidak menggagalkan
+        // tahap lain. Header blok terpisah, satu kepala, tombol
+        // beda induk, sampai tombol beda blok langsung di kartu
+        // (grid) semuanya dirapatkan dua baris. Uji varian DOM:
+        // tests/sesi-browser-dom.mjs.
         private const val SESI_BROWSER_SCRIPT = """
             (() => {
               try {
@@ -1355,32 +1373,137 @@ class AccountWebActivity : AppCompatActivity() {
                   });
                   disentuh = [];
                 }
+                function sumberLabel(el) {
+                  var s = [teks(el)];
+                  ['aria-label', 'title'].forEach(function (nama) {
+                    var v = el.getAttribute && el.getAttribute(nama);
+                    if (v) s.push(v.replace(/\s+/g, ' ').trim());
+                  });
+                  return s;
+                }
+                function simpulTeks(el) {
+                  var hasil = [];
+                  var jalan = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                  var n;
+                  while ((n = jalan.nextNode())) hasil.push(n);
+                  return hasil;
+                }
+                // Pendekkan "Kontrol browser" -> "Kontrol" TANPA syarat
+                // layout apa pun: ini jalan paling dulu, bentuk DOM
+                // kartu seperti apa pun. Teks bisa utuh satu simpul,
+                // bersarang di span, terbelah antar-span, atau hanya
+                // ada di aria-label/title tombol ikon.
+                function pendekkan(el) {
+                  ['aria-label', 'title'].forEach(function (nama) {
+                    var v = el.getAttribute && el.getAttribute(nama);
+                    if (!v) return;
+                    var baru = v.replace(/Kontrol\s+browser/i, 'Kontrol')
+                      .replace(/Control\s+browser/i, 'Control');
+                    if (baru !== v) el.setAttribute(nama, baru);
+                  });
+                  var simpul = simpulTeks(el);
+                  var kena = false;
+                  simpul.forEach(function (n) {
+                    if (/Kontrol\s+browser/i.test(n.nodeValue)) {
+                      n.nodeValue = n.nodeValue.replace(/Kontrol\s+browser/i, 'Kontrol');
+                      kena = true;
+                    } else if (/Control\s+browser/i.test(n.nodeValue)) {
+                      n.nodeValue = n.nodeValue.replace(/Control\s+browser/i, 'Control');
+                      kena = true;
+                    }
+                  });
+                  if (kena) return;
+                  // Teks terbelah antar-span/simpul, termasuk
+                  // terbelah di tengah kata: cari frasa di gabungan
+                  // simpul teks, tulis ulang di simpul awalnya.
+                  var gabungan = simpul.map(function (n) { return n.nodeValue; }).join('');
+                  var cocok = gabungan.match(/(Kontrol|Control)\s+browser/i);
+                  if (!cocok) return;
+                  var ganti = /control/i.test(cocok[1]) ? 'Control' : 'Kontrol';
+                  var mulai = cocok.index, selesai = mulai + cocok[0].length;
+                  var posisi = 0;
+                  simpul.forEach(function (n) {
+                    var awal = posisi, akhir = posisi + n.nodeValue.length;
+                    posisi = akhir;
+                    if (akhir <= mulai || awal >= selesai) return;
+                    var sebelum = awal < mulai ? n.nodeValue.slice(0, mulai - awal) : '';
+                    var sesudah = akhir > selesai ? n.nodeValue.slice(selesai - awal) : '';
+                    n.nodeValue = sebelum + (awal <= mulai ? ganti : '') + sesudah;
+                  });
+                }
                 function gantiTeks(el, pola, ganti, sekali) {
                   if (!el) return;
-                  var jalan = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-                  var simpul;
-                  while ((simpul = jalan.nextNode())) {
-                    if (!simpul.nodeValue.trim()) continue;
-                    if (pola.test(simpul.nodeValue)) {
-                      simpul.nodeValue = simpul.nodeValue.replace(pola, ganti);
+                  var simpul = simpulTeks(el);
+                  for (var i = 0; i < simpul.length; i++) {
+                    if (!simpul[i].nodeValue.trim()) continue;
+                    if (pola.test(simpul[i].nodeValue)) {
+                      simpul[i].nodeValue = simpul[i].nodeValue.replace(pola, ganti);
                       if (sekali) break;
                     }
                   }
-                  ['aria-label', 'title'].forEach(function (nama) {
-                    var nilai = el.getAttribute && el.getAttribute(nama);
-                    if (nilai && pola.test(nilai))
-                      el.setAttribute(nama, nilai.replace(pola, ganti));
-                  });
                 }
                 function leluhurBersama(a, b) {
+                  if (!a) return b ? b.parentElement : null;
+                  if (!b) return a.parentElement;
                   var rantai = [];
-                  for (var el = a; el && rantai.length < 8; el = el.parentElement)
-                    rantai.push(el);
+                  for (var el = a; el; el = el.parentElement) rantai.push(el);
                   for (var el2 = b; el2; el2 = el2.parentElement)
                     if (rantai.indexOf(el2) >= 0) return el2;
                   return null;
                 }
+                function kedalaman(el) {
+                  var d = 0;
+                  for (var e = el; e && e.parentElement; e = e.parentElement) d++;
+                  return d;
+                }
+                function kotak(el) {
+                  try { return el.getBoundingClientRect(); }
+                  catch (e) { return { width: 0, height: 0, top: 0, left: 0 }; }
+                }
+                // Kenali tombol dari teks/aria-label/title: persis
+                // maupun contains (ikon + teks, span anak). Pasangan
+                // dipilih yang leluhur bersamanya paling dekat, jadi
+                // tombol serupa di tempat lain tidak ikut tertangkap.
+                function cariPasangan() {
+                  var daftar = document.querySelectorAll('button,[role="button"]');
+                  var calonH = [], calonK = [];
+                  for (var i = 0; i < daftar.length; i++) {
+                    var el = daftar[i];
+                    var sumber = sumberLabel(el);
+                    var skorH = null, skorK = null;
+                    sumber.forEach(function (s) {
+                      if (/^(Hentikan|Stop)$/i.test(s)) skorH = 0;
+                      else if (/(^|[^A-Za-z])(Hentikan|Stop)([^A-Za-z]|$)/i.test(s)
+                          && skorH === null) skorH = 2;
+                      if (/(Kontrol|Control)\s+browser/i.test(s)) skorK = 0;
+                      else if (/^(Kontrol|Control)$/i.test(s) && skorK === null) skorK = 1;
+                    });
+                    if (skorH !== null) calonH.push({ el: el, skor: skorH });
+                    if (skorK !== null) calonK.push({ el: el, skor: skorK });
+                  }
+                  var terbaik = null;
+                  calonH.forEach(function (h) {
+                    calonK.forEach(function (k) {
+                      if (h.el === k.el) return;
+                      var bersama = leluhurBersama(h.el, k.el);
+                      if (!bersama) return;
+                      var jarak = (kedalaman(h.el) - kedalaman(bersama))
+                        + (kedalaman(k.el) - kedalaman(bersama));
+                      var nilai = jarak * 10 + h.skor + k.skor;
+                      if (!terbaik || nilai < terbaik.nilai)
+                        terbaik = { henti: h.el, kontrol: k.el, nilai: nilai };
+                    });
+                  });
+                  if (terbaik) return terbaik;
+                  return {
+                    henti: calonH.length ? calonH[0].el : null,
+                    kontrol: calonK.length ? calonK[0].el : null
+                  };
+                }
+                // Judul/status hanya pelengkap, bukan syarat: pola
+                // contains longgar, elemen terkecil yang cocok.
                 function cariTeksKecil(wadah, pola) {
+                  if (!wadah) return null;
                   var terbaik = null;
                   var semua = wadah.querySelectorAll('*');
                   for (var i = 0; i < semua.length; i++) {
@@ -1389,198 +1512,421 @@ class AccountWebActivity : AppCompatActivity() {
                       continue;
                     var t = teks(el);
                     if (!t || t.length > 90 || !pola.test(t)) continue;
-                    if (!terbaik || t.length < teks(terbaik).length) terbaik = el;
+                    if (!terbaik || t.length < teks(terbaik).length
+                        || (t.length === teks(terbaik).length
+                            && kedalaman(el) > kedalaman(terbaik))) terbaik = el;
                   }
                   return terbaik;
                 }
+                // Blok = potongan kartu yang memuat el: naik sampai
+                // tepat di bawah kartu, atau berhenti sebelum wadah
+                // yang memuat permukaan remote. Tidak ada syarat
+                // tinggi/lebar blok di sini.
+                function blokDari(el, kartu, permukaan) {
+                  if (!el) return null;
+                  var cur = el;
+                  while (cur.parentElement && cur.parentElement !== kartu
+                      && cur.parentElement !== document.body
+                      && cur.parentElement !== document.documentElement) {
+                    var induk = cur.parentElement;
+                    if (permukaan && induk !== kartu && induk.contains(permukaan)) break;
+                    if (kartu && induk !== kartu && !kartu.contains(induk)) break;
+                    cur = induk;
+                  }
+                  return cur;
+                }
+                function anakLangsung(induk, el) {
+                  var cur = el;
+                  while (cur && cur.parentElement && cur.parentElement !== induk)
+                    cur = cur.parentElement;
+                  return cur;
+                }
+                function rapikanBaris(el, padding) {
+                  pasang(el, [['display', 'flex'], ['flex-wrap', 'wrap'],
+                    ['align-items', 'center'], ['column-gap', '8px'],
+                    ['row-gap', '6px'], ['flex', '0 0 auto'], ['width', '100%'],
+                    ['min-width', '0'], ['min-height', '0'], ['margin', '0'],
+                    ['padding', padding], ['box-sizing', 'border-box']]);
+                }
+                // Pembungkus antara blok header dan judul/status
+                // ikut dirapatkan: padding aslinya (mis. 16px) tidak
+                // boleh menyisakan ruang kosong di dalam blok.
+                function rantaiDalam(batas, el, lain) {
+                  if (!batas || !el) return;
+                  for (var cur = el.parentElement;
+                       cur && cur !== batas && cur !== document.body;
+                       cur = cur.parentElement) {
+                    pasang(cur, [['display', 'flex'], ['flex-wrap', 'wrap'],
+                      ['align-items', 'baseline'], ['column-gap', '8px'],
+                      ['row-gap', '2px'], ['margin', '0'], ['padding', '0'],
+                      ['min-width', '0'],
+                      ['flex', (lain && cur.contains(lain))
+                        ? '1 1 100%' : '0 1 auto']]);
+                  }
+                }
                 function pindai() {
+                  if (!document.body) return;
+                  var pasangan;
+                  try { pasangan = cariPasangan(); } catch (e) { return; }
+                  var henti = pasangan.henti, kontrol = pasangan.kontrol;
+                  if (!henti && !kontrol) {
+                    if (disentuh.length && ++hilang >= 2) { pulihkanSemua(); hilang = 0; }
+                    return;
+                  }
+                  hilang = 0;
+                  // 1) Teks duluan, terpisah dari layout: kegagalan
+                  // layout tidak boleh menggagalkan "Kontrol".
+                  if (kontrol) try { pendekkan(kontrol); } catch (e) {}
+                  var vw = innerWidth, vh = innerHeight;
+                  if (!vw || !vh) return;
+                  // 2) Kartu + permukaan remote. Tidak ketemu bukan
+                  // alasan berhenti: kepala tetap dirapatkan.
+                  var kartu = null, permukaan = null;
                   try {
-                    if (!document.body) return;
-                    var henti = null, kontrol = null;
-                    var tombol = document.querySelectorAll('button,[role="button"]');
-                    for (var i = 0; i < tombol.length; i++) {
-                      var t = teks(tombol[i]);
-                      if (!henti && /^(Hentikan|Stop)$/i.test(t)) henti = tombol[i];
-                      if (!kontrol && /^(Kontrol browser|Kontrol|Control browser|Control)$/i.test(t))
-                        kontrol = tombol[i];
+                    var awal = kontrol || henti;
+                    for (var el = awal.parentElement, langkah = 0;
+                         el && el !== document.body
+                           && el !== document.documentElement && langkah < 14;
+                         el = el.parentElement, langkah++) {
+                      if (henti && kontrol && !el.contains(henti)) continue;
+                      var k = kotak(el);
+                      if (k.width < vw * 0.6) continue;
+                      var calon = el.querySelector('canvas,video,iframe');
+                      if (calon && k.height >= vh * 0.25) {
+                        kartu = el; permukaan = calon; break;
+                      }
+                      if (!kartu && k.height >= vh * 0.25) kartu = el;
                     }
-                    if (!henti || !kontrol) {
-                      if (disentuh.length && ++hilang >= 2) { pulihkanSemua(); hilang = 0; }
-                      return;
+                    if (!kartu) {
+                      var bersama0 = leluhurBersama(henti, kontrol);
+                      kartu = (bersama0 && bersama0 !== document.body)
+                        ? bersama0 : awal.parentElement;
                     }
-                    var bersama = leluhurBersama(henti, kontrol);
-                    if (!bersama || bersama === document.body) return;
-                    var vw = innerWidth, vh = innerHeight;
-                    if (!vw || !vh) return;
-                    var polaJudul = /^(Sesi browser|Browser session|Membuka halaman\b.*|Opening page\b.*|Menyiapkan pratinjau.*|Preparing browser.*)$/i;
-                    var polaStatus = /^(Mengerjakan\b.*|Menghubungkan\b.*|Working\b.*|Connecting\b.*)$/i;
-                    // Dua bentuk kepala yang mungkin: baris tombol
-                    // sendiri di bawah blok judul, atau tombol langsung
-                    // seinduk dengan judul/status. Keduanya ditangani
-                    // tanpa menggeser simpul DOM apa pun.
-                    var barisAksi = bersama, kepala = bersama.parentElement;
-                    var judul = cariTeksKecil(bersama, polaJudul);
-                    if (judul) { kepala = bersama; barisAksi = null; }
-                    else judul = kepala ? cariTeksKecil(kepala, polaJudul) : null;
-                    if (!kepala || !judul) return;
-                    var kotakKepala = kepala.getBoundingClientRect();
-                    if (kotakKepala.width < vw * 0.5 || kotakKepala.height > vh * 0.45)
-                      return;
-                    var status = cariTeksKecil(kepala, polaStatus);
+                    if (kartu && !permukaan)
+                      permukaan = kartu.querySelector('canvas,video,iframe');
+                  } catch (e) {}
+                  if (!kartu) return;
+                  var kotakKartu = kotak(kartu);
+                  var panelPenuh = kotakKartu.width >= vw * 0.85
+                    && kotakKartu.height >= vh * 0.4
+                    && kotakKartu.top >= -vh * 0.1
+                    && kotakKartu.top < vh * 0.55;
+                  // 3) Judul/status opsional.
+                  var judul = null, status = null;
+                  try {
+                    judul = cariTeksKecil(kartu,
+                      /sesi browser|browser session|membuka halaman|opening page|menyiapkan pratinjau|preparing browser/i);
+                    status = cariTeksKecil(kartu,
+                      /mengerjakan|menghubungkan|berjalan|menunggu|working|connecting|running|waiting/i);
+                    if (!judul && kartu.parentElement) {
+                      var judulLuar = cariTeksKecil(kartu.parentElement,
+                        /sesi browser|browser session|membuka halaman|opening page|menyiapkan pratinjau|preparing browser/i);
+                      if (judulLuar && !kartu.contains(judulLuar)
+                          && kotak(judulLuar).top <= kotak(kontrol || henti).top + 4)
+                        judul = judulLuar;
+                    }
                     if (status === judul) status = null;
-                    hilang = 0;
-                    // Kartu = leluhur kepala pertama yang memuat
-                    // permukaan remote/tab dan jauh lebih tinggi dari
-                    // kepalanya; tidak ketemu = cukup kepala rapat.
-                    var kartu = null, permukaan = null;
-                    for (var naik = kepala.parentElement, langkah = 0;
-                         naik && naik !== document.body && langkah < 4;
-                         naik = naik.parentElement, langkah++) {
-                      var calon = naik.querySelector('canvas,video,iframe');
-                      var kotakNaik = naik.getBoundingClientRect();
-                      if (kotakNaik.width >= vw * 0.8
-                          && kotakNaik.height > kotakKepala.height + 120) {
-                        kartu = naik; permukaan = calon; break;
+                    if (judul && status && judul.contains(status)) status = null;
+                    if (judul && status && status.contains(judul)) judul = null;
+                  } catch (e) {}
+                  var blokJudul = judul ? blokDari(judul, kartu, permukaan) : null;
+                  var blokStatus = status ? blokDari(status, kartu, permukaan) : null;
+                  var blokHenti = henti ? blokDari(henti, kartu, permukaan) : null;
+                  var blokKontrol = kontrol ? blokDari(kontrol, kartu, permukaan) : null;
+                  var bersama = leluhurBersama(henti, kontrol);
+                  // Kepala tunggal: leluhur bersama kedua tombol yang
+                  // tidak memuat permukaan (judul/status boleh di
+                  // dalamnya, boleh juga blok terpisah di kartu).
+                  var kepala = null;
+                  if (bersama && bersama !== document.body && bersama !== kartu
+                      && !(permukaan && bersama.contains(permukaan))) kepala = bersama;
+                  if (!kepala && blokHenti && blokHenti === blokKontrol
+                      && blokHenti !== kartu) kepala = blokHenti;
+                  // Rantai wadah permukaan (permukaan sendiri dan
+                  // lapisan inputnya tidak disentuh).
+                  var rantai = [];
+                  if (permukaan && kartu.contains(permukaan)) {
+                    for (var el3 = permukaan.parentElement;
+                         el3 && el3 !== kartu && kartu.contains(el3);
+                         el3 = el3.parentElement) rantai.push(el3);
+                  }
+                  var rantaiTop = rantai.length ? rantai[rantai.length - 1]
+                    : (permukaan && permukaan.parentElement === kartu ? permukaan : null);
+                  // Bar tab + spacer kosong: anak kartu yang bukan
+                  // blok header/rantai/tombol lain.
+                  var blokHeader = [blokJudul, blokStatus, blokHenti, blokKontrol, kepala]
+                    .filter(function (x) { return !!x; });
+                  var tab = [], kosong = [];
+                  try {
+                    for (var c = 0; c < kartu.children.length; c++) {
+                      var anak = kartu.children[c];
+                      if (anak === rantaiTop || anak === permukaan) continue;
+                      if (blokHeader.some(function (x) {
+                        return x === anak || anak.contains(x) || x.contains(anak);
+                      })) continue;
+                      if (anak.tagName === 'BUTTON'
+                          || anak.getAttribute('role') === 'button') continue;
+                      if (permukaan && anak.contains(permukaan)) continue;
+                      if (!teks(anak) && !anak.children.length) {
+                        if (kotak(anak).height >= 8) kosong.push(anak);
+                        continue;
+                      }
+                      if (teks(anak) && kotak(anak).height < 110
+                          && !anak.querySelector('canvas,video,iframe'))
+                        tab.push(anak);
+                    }
+                  } catch (e) {}
+                  // Tombol lain di kepala (tutup, panah): sebelum
+                  // permukaan, di luar rantai wadah, ukuran tombol.
+                  var lain = [];
+                  try {
+                    var semuaTombol = kartu.querySelectorAll('button,[role="button"]');
+                    for (var i = 0; i < semuaTombol.length && lain.length < 4; i++) {
+                      var b = semuaTombol[i];
+                      if (b === henti || b === kontrol) continue;
+                      if (rantai.some(function (w) { return w.contains(b); })) continue;
+                      if (tab.some(function (w) { return w.contains(b); })) continue;
+                      if (permukaan && !(permukaan.compareDocumentPosition(b)
+                          & Node.DOCUMENT_POSITION_PRECEDING)) continue;
+                      var kb = kotak(b);
+                      if (kb.height > 72 || kb.width > vw * 0.5) continue;
+                      lain.push(b);
+                    }
+                  } catch (e) {}
+                  // Tombol beda blok langsung di kartu (leluhur
+                  // bersamanya kartu utuh): kartu jadi grid dua baris
+                  // header + tab + wadah 1fr, hanya kalau semua anak
+                  // kartu terklasifikasi. Selain itu flex kolom.
+                  var pakaiGrid = false;
+                  try {
+                    if (panelPenuh && permukaan && blokHenti && blokKontrol
+                        && blokHenti !== blokKontrol
+                        && blokHenti.parentElement === kartu
+                        && blokKontrol.parentElement === kartu) {
+                      pakaiGrid = true;
+                      for (var g = 0; g < kartu.children.length; g++) {
+                        var anakG = kartu.children[g];
+                        if (anakG === rantaiTop || anakG === permukaan) continue;
+                        if (blokHeader.indexOf(anakG) >= 0) continue;
+                        if (tab.indexOf(anakG) >= 0 || kosong.indexOf(anakG) >= 0)
+                          continue;
+                        if (lain.indexOf(anakG) >= 0) continue;
+                        pakaiGrid = false; break;
                       }
                     }
-                    if (!kartu) kartu = kepala.parentElement || kepala;
-                    var kotakKartu = kartu.getBoundingClientRect();
-                    var panelPenuh = kotakKartu.width >= vw * 0.92
-                      && kotakKartu.height >= vh * 0.5
-                      && kotakKartu.top >= -2 && kotakKartu.top < vh * 0.45;
-                    var gayaKartu = [['display', 'flex'], ['flex-direction', 'column'],
-                      ['margin', '0'], ['padding', '0'], ['width', '100%'],
-                      ['max-width', 'none'], ['border-radius', '0'],
-                      ['box-sizing', 'border-box']];
+                  } catch (e) { pakaiGrid = false; }
+                  // 4) Kartu full layar.
+                  try {
+                    var gayaKartu = [['margin', '0'], ['padding', '0'],
+                      ['width', '100%'], ['max-width', 'none'],
+                      ['border-radius', '0'], ['box-sizing', 'border-box'],
+                      ['min-height', '0']];
+                    if (pakaiGrid) {
+                      gayaKartu.push(['display', 'grid'],
+                        ['grid-template-columns', 'auto auto 1fr auto auto'],
+                        ['grid-template-rows', 'auto auto auto 1fr'],
+                        ['align-content', 'stretch']);
+                    } else {
+                      gayaKartu.push(['display', 'flex'],
+                        ['flex-direction', 'column'], ['flex-wrap', 'nowrap']);
+                    }
                     if (panelPenuh) {
                       var tinggi = Math.round(vh - Math.max(0, kotakKartu.top));
                       gayaKartu.push(['height', tinggi + 'px'],
-                        ['min-height', '0'], ['max-height', 'none']);
+                        ['max-height', 'none'], ['flex', '1 1 auto']);
                     }
                     pasang(kartu, gayaKartu);
-                    pasang(kepala, [['display', 'flex'], ['flex-wrap', 'wrap'],
-                      ['align-items', 'center'], ['column-gap', '8px'],
-                      ['row-gap', '6px'], ['flex', '0 0 auto'], ['width', '100%'],
-                      ['margin', '0'], ['padding', '8px 12px 6px'],
-                      ['box-sizing', 'border-box']]);
-                    // Baris 1: judul + status pendek sebaris. Blok
-                    // judul (kalau judul/status seinduk sendiri) jadi
-                    // baris flex; kalau langsung di kepala, urutan
-                    // flex yang menaruhnya di baris pertama.
-                    var blokJudul = judul.parentElement;
-                    var judulDiKepala = !blokJudul || blokJudul === kepala
-                      || !kepala.contains(blokJudul);
-                    if (!judulDiKepala) {
-                      pasang(blokJudul, [['display', 'flex'], ['flex-wrap', 'wrap'],
-                        ['align-items', 'baseline'], ['column-gap', '8px'],
-                        ['row-gap', '2px'], ['flex', '1 1 100%'],
-                        ['min-width', '0'], ['margin', '0'], ['padding', '0']]);
+                  } catch (e) {}
+                  // 5) Header dua baris: judul + status, lalu tombol.
+                  try {
+                    if (judul) {
+                      pasang(judul, [['font-size', '16px'], ['line-height', '1.25'],
+                        ['font-weight', '600'], ['margin', '0'], ['padding', '0'],
+                        ['min-width', '0']]);
+                      gantiTeks(judul, /Sesi browser/i, 'Sesi Browser');
+                      gantiTeks(judul, /Browser session/i, 'Browser Session');
                     }
-                    pasang(judul, [['font-size', '16px'], ['line-height', '1.25'],
-                      ['font-weight', '600'], ['margin', '0'], ['padding', '0'],
-                      ['flex', '0 1 auto'],
-                      ['min-width', '0'], ['order', '1']]);
-                    gantiTeks(judul, /Sesi browser/i, 'Sesi Browser');
-                    gantiTeks(judul, /Browser session/i, 'Browser Session');
                     if (status) {
                       pasang(status, [['font-size', '13px'], ['line-height', '1.3'],
-                        ['margin', '0'], ['padding', '0'], ['flex', '1 1 120px'],
-                        ['min-width', '0'], ['white-space', 'nowrap'],
-                        ['overflow', 'hidden'], ['text-overflow', 'ellipsis'],
-                        ['order', '2']]);
-                      if (!/^·/.test(teks(status)))
+                        ['margin', '0'], ['padding', '0'], ['min-width', '0'],
+                        ['white-space', 'nowrap'], ['overflow', 'hidden'],
+                        ['text-overflow', 'ellipsis']]);
+                      if (judul && teks(status).indexOf('·') < 0
+                          && !/^·/.test(teks(status)))
                         gantiTeks(status, /^(\s*)/, '$1· ', true);
-                    } else if (judulDiKepala) {
-                      pasang(judul, [['flex', '1 1 auto']]);
                     }
-                    // Baris 2: Hentikan, Kontrol, lalu tutup/panah
-                    // terdorong ke kanan mengisi ruang kosongnya.
-                    if (barisAksi) {
-                      pasang(barisAksi, [['display', 'flex'], ['flex-wrap', 'wrap'],
-                        ['align-items', 'center'], ['gap', '8px'],
-                        ['flex', '1 1 100%'], ['width', '100%'],
-                        ['min-height', '36px'], ['margin', '0'], ['padding', '0'],
-                        ['order', '3']]);
+                    var kepalaIsiJudul = kepala && judul && kepala.contains(judul);
+                    var kepalaIsiStatus = kepala && status && kepala.contains(status);
+                    if (kepala && (kepalaIsiJudul || kepalaIsiStatus
+                        || (!blokJudul && !blokStatus))) {
+                      // Satu kepala: urutan flex yang membuat dua baris.
+                      rapikanBaris(kepala, '8px 12px 6px');
+                      pasang(kepala, [['order', '1']]);
+                      if (pakaiGrid) pasang(kepala,
+                        [['grid-row', '1'], ['grid-column', '1 / -1']]);
+                      var anakJ = judul && kepalaIsiJudul
+                        ? anakLangsung(kepala, judul) : null;
+                      var anakS = status && kepalaIsiStatus
+                        ? anakLangsung(kepala, status) : null;
+                      if (anakJ && anakS && anakJ === anakS) {
+                        pasang(anakJ, [['display', 'flex'], ['flex-wrap', 'wrap'],
+                          ['align-items', 'baseline'], ['column-gap', '8px'],
+                          ['row-gap', '2px'], ['flex', '1 1 100%'],
+                          ['min-width', '0'], ['margin', '0'], ['padding', '0'],
+                          ['order', '1']]);
+                        pasang(status, [['flex', '1 1 120px']]);
+                        rantaiDalam(anakJ, judul, status);
+                      } else {
+                        if (anakJ) pasang(anakJ, [['order', '1'],
+                          ['flex', anakS ? '0 1 auto' : '1 1 100%'],
+                          ['min-width', '0'], ['margin', '0'], ['padding', '0']]);
+                        if (anakS) pasang(anakS, [['order', '2'],
+                          ['flex', anakJ ? '1 1 120px' : '1 1 100%'],
+                          ['min-width', '0'], ['margin', '0'], ['padding', '0']]);
+                        if (anakJ) rantaiDalam(anakJ, judul, status);
+                        if (anakS) rantaiDalam(anakS, status, judul);
+                      }
+                    } else {
+                      // Blok judul/status terpisah dari baris tombol.
+                      if (blokJudul && blokJudul !== kartu) {
+                        rapikanBaris(blokJudul, '8px 12px 2px');
+                        pasang(blokJudul, [['order', '1'],
+                          ['align-items', 'baseline']]);
+                        if (pakaiGrid) pasang(blokJudul, [['grid-row', '1'],
+                          ['grid-column', (blokStatus && blokStatus !== blokJudul
+                            && blokStatus.parentElement === kartu)
+                            ? '1 / 3' : '1 / -1']]);
+                        if (status && blokStatus === blokJudul)
+                          pasang(status, [['flex', '1 1 120px']]);
+                        rantaiDalam(blokJudul, judul, status);
+                      }
+                      if (blokStatus && blokStatus !== blokJudul
+                          && blokStatus !== kartu) {
+                        rapikanBaris(blokStatus, judul ? '0 12px 2px' : '8px 12px 2px');
+                        pasang(blokStatus, [['order', '2']]);
+                        if (pakaiGrid) pasang(blokStatus,
+                          [['grid-row', '1'], ['grid-column', '3 / -1']]);
+                        rantaiDalam(blokStatus, status, judul);
+                      }
+                      if (kepala) {
+                        rapikanBaris(kepala, '4px 12px 8px');
+                        pasang(kepala, [['order', '3']]);
+                      } else {
+                        // Tombol beda blok: tiap blok baris rapat;
+                        // di grid keduanya sebaris (baris 2).
+                        if (blokHenti && blokHenti !== kartu) {
+                          rapikanBaris(blokHenti, '4px 4px 8px 12px');
+                          pasang(blokHenti, [['order', '3'], ['width', 'auto']]);
+                          if (pakaiGrid) pasang(blokHenti,
+                            [['grid-row', '2'], ['grid-column', '1']]);
+                        }
+                        if (blokKontrol && blokKontrol !== kartu
+                            && blokKontrol !== blokHenti) {
+                          rapikanBaris(blokKontrol, '4px 12px 8px 4px');
+                          pasang(blokKontrol, [['order', '3'],
+                            ['width', pakaiGrid ? '100%' : 'auto']]);
+                          if (pakaiGrid) pasang(blokKontrol,
+                            [['grid-row', '2'], ['grid-column', '2 / -1']]);
+                        }
+                      }
                     }
-                    var wadahTombol = barisAksi || kepala;
-                    var daftar = wadahTombol.querySelectorAll('button,[role="button"]');
-                    var kanan = null;
-                    for (var j = 0; j < daftar.length; j++) {
-                      var b = daftar[j];
-                      if (!barisAksi && b !== henti && b !== kontrol
-                          && !(b.compareDocumentPosition(kontrol)
-                               & Node.DOCUMENT_POSITION_PRECEDING)) continue;
+                  } catch (e) {}
+                  // 6) Tombol: Hentikan, Kontrol, tutup/panah kanan.
+                  try {
+                    var wadahAksi = kepala || blokKontrol || blokHenti;
+                    var urutan = [];
+                    if (henti) urutan.push({ b: henti, padding: '8px 10px' });
+                    if (kontrol) urutan.push({ b: kontrol, padding: '8px 18px' });
+                    lain.forEach(function (b) {
+                      urutan.push({ b: b, padding: '8px 10px', lain: true });
+                    });
+                    var dasarUrutan = (kepala && ((judul && kepala.contains(judul))
+                      || (status && kepala.contains(status)))) ? 3 : 1;
+                    var bungkusPer = urutan.map(function (item) {
+                      if (!wadahAksi || !wadahAksi.contains(item.b)
+                          || item.b.parentElement === wadahAksi) return null;
+                      var bungkus = anakLangsung(wadahAksi, item.b);
+                      return (bungkus && bungkus !== item.b) ? bungkus : null;
+                    });
+                    var kananSudah = false, lainKe = 0;
+                    urutan.forEach(function (item, idx) {
                       var gaya = [['flex', '0 0 auto'], ['margin', '0'],
                         ['min-height', '36px'], ['min-width', '36px'],
                         ['font-size', '14px'], ['line-height', '1.2'],
-                        ['white-space', 'nowrap'], ['order', '3']];
-                      if (b === henti) gaya.push(['padding', '8px 10px']);
-                      else if (b === kontrol)
-                        gaya.push(['padding', '8px 18px'], ['font-weight', '600']);
-                      else {
-                        gaya.push(['padding', '8px 10px']);
-                        if (!kanan) kanan = b;
+                        ['white-space', 'nowrap'], ['padding', item.padding],
+                        ['order', String(dasarUrutan + idx)]];
+                      if (item.b === kontrol) gaya.push(['font-weight', '600']);
+                      if (item.lain && !kananSudah) {
+                        gaya.push(['margin-left', 'auto']);
+                        kananSudah = true;
                       }
-                      pasang(b, gaya);
-                    }
-                    if (kanan) pasang(kanan, [['margin-left', 'auto']]);
-                    gantiTeks(kontrol, /Kontrol browser/i, 'Kontrol');
-                    gantiTeks(kontrol, /Control browser/i, 'Control');
-                    // Bar tab ringkas + rantai wadah kanvas mengisi
-                    // sisa tinggi. Elemen permukaan remote sendiri
-                    // TIDAK disentuh (lihat catatan ketukan di atas).
-                    if (kartu !== kepala) {
-                      // Rantai wadah dari permukaan remote naik sampai
-                      // (tidak termasuk) kartu: tiap tingkat mengisi
-                      // sisa tinggi, tingkat terdalam menengahkan
-                      // permukaan di latar hitam letterbox-nya.
-                      var rantai = [];
-                      if (permukaan) {
-                        for (var el3 = permukaan.parentElement;
-                             el3 && el3 !== kartu && kartu.contains(el3);
-                             el3 = el3.parentElement) rantai.push(el3);
+                      pasang(item.b, gaya);
+                      // Pembungkus tombol di dalam wadah aksi ikut
+                      // diurutkan (tombol beda induk di satu kepala);
+                      // pembungkus bersama semua tombol = baris aksi
+                      // utuh selebar kepala.
+                      var bungkus = bungkusPer[idx];
+                      if (bungkus) {
+                        var bersamaBungkus = bungkusPer.filter(function (x) {
+                          return x === bungkus;
+                        }).length > 1;
+                        pasang(bungkus, [['display', 'flex'],
+                          ['align-items', 'center'], ['gap', '8px'],
+                          ['margin', '0'], ['padding', '0'],
+                          ['min-width', '0'],
+                          ['order', String(bersamaBungkus
+                            ? dasarUrutan : dasarUrutan + idx)],
+                          ['flex', bersamaBungkus ? '1 1 100%'
+                            : (item.b === kontrol ? '1 1 auto' : '0 0 auto')]]);
                       }
-                      rantai.forEach(function (wadah, idx) {
-                        var gayaWadah = [['display', 'flex'],
-                          ['flex-direction', 'column'], ['flex', '1 1 auto'],
-                          ['min-height', '0'], ['min-width', '0'],
-                          ['width', '100%'], ['margin', '0'],
-                          ['padding', '0'], ['border-radius', '0'],
-                          ['box-sizing', 'border-box']];
-                        if (idx === 0) gayaWadah.push(
-                          ['align-items', 'center'],
-                          ['justify-content', 'center'],
-                          ['background-color', '#000']);
-                        pasang(wadah, gayaWadah);
-                      });
-                      // Bar tab: saudara kecil kepala di dalam kartu
-                      // (anak kartu atau anak pembungkus kepala).
-                      var calonTab = [];
-                      [kartu, kepala.parentElement].forEach(function (induk) {
-                        if (!induk || (induk !== kartu && !kartu.contains(induk)))
-                          return;
-                        for (var k = 0; k < induk.children.length; k++)
-                          if (calonTab.indexOf(induk.children[k]) < 0)
-                            calonTab.push(induk.children[k]);
-                      });
-                      calonTab.forEach(function (bagian) {
-                        if (bagian === kepala || kepala.contains(bagian)
-                            || bagian.contains(kepala)
-                            || rantai.indexOf(bagian) >= 0
-                            || bagian === permukaan) return;
-                        if (bagian.getBoundingClientRect().height >= 110
-                            || !teks(bagian)) return;
-                        pasang(bagian, [['display', 'flex'],
-                          ['align-items', 'center'], ['gap', '6px'],
-                          ['flex', '0 0 auto'], ['width', '100%'],
-                          ['margin', '0'], ['padding', '4px 12px'],
-                          ['box-sizing', 'border-box'],
-                          ['overflow-x', 'auto'], ['overflow-y', 'hidden']]);
-                        for (var m = 0; m < bagian.children.length; m++)
-                          pasang(bagian.children[m],
-                            [['flex', '0 0 auto'], ['margin', '0']]);
-                      });
+                      if (pakaiGrid && item.lain
+                          && item.b.parentElement === kartu) {
+                        pasang(item.b, [['grid-row', '2'],
+                          ['grid-column', String(4 + lainKe++)]]);
+                      }
+                    });
+                  } catch (e) {}
+                  // 7) Wadah kanvas mengisi sisa tinggi: celah hitam
+                  // di atas halaman hilang, permukaan tidak disentuh.
+                  try {
+                    rantai.forEach(function (wadah, idx) {
+                      var gayaWadah = [['display', 'flex'],
+                        ['flex-direction', 'column'], ['flex', '1 1 auto'],
+                        ['min-height', '0'], ['min-width', '0'],
+                        ['width', '100%'], ['margin', '0'], ['padding', '0'],
+                        ['border-radius', '0'], ['box-sizing', 'border-box'],
+                        ['background-color', '#000'], ['order', '5']];
+                      if (idx === 0) gayaWadah.push(
+                        ['align-items', 'center'], ['justify-content', 'center']);
+                      pasang(wadah, gayaWadah);
+                    });
+                    if (rantaiTop && rantaiTop !== permukaan) {
+                      pasang(rantaiTop, [['order', '5']]);
+                      if (pakaiGrid) pasang(rantaiTop,
+                        [['grid-row', '4'], ['grid-column', '1 / -1'],
+                         ['height', '100%']]);
                     }
+                  } catch (e) {}
+                  // 8) Bar tab ringkas + spacer kosong dibuang tingginya.
+                  try {
+                    tab.forEach(function (bagian) {
+                      pasang(bagian, [['display', 'flex'],
+                        ['align-items', 'center'], ['gap', '6px'],
+                        ['flex', '0 0 auto'], ['width', '100%'],
+                        ['margin', '0'], ['padding', '4px 12px'],
+                        ['box-sizing', 'border-box'], ['order', '4'],
+                        ['overflow-x', 'auto'], ['overflow-y', 'hidden']]);
+                      if (pakaiGrid) pasang(bagian,
+                        [['grid-row', '3'], ['grid-column', '1 / -1']]);
+                      for (var m = 0; m < bagian.children.length; m++)
+                        pasang(bagian.children[m],
+                          [['flex', '0 0 auto'], ['margin', '0']]);
+                    });
+                    kosong.forEach(function (spacer) {
+                      if (pakaiGrid) pasang(spacer, [['display', 'none']]);
+                      else pasang(spacer, [['flex', '0 0 0px'], ['height', '0'],
+                        ['min-height', '0'], ['margin', '0'], ['padding', '0']]);
+                    });
                   } catch (e) {}
                 }
                 window.__zevuSesiBrowser = pindai;

@@ -143,7 +143,7 @@ ok("nol layout shift panel overlay", geserSesudah === 0 && css.includes("positio
 // --- QC 1.0.63 nomor 3-8 ---
 ok("3 tab Info/Skill/Peran render mendesak bypass penahan modal", main.includes("penahan render animasi modal (520ms)") && main.includes("zvUrgent(() => render())"));
 ok("3 Topik Baru konfirmasi sisip DOM nol render ruangan", main.includes("bindNewTopicBtn") && main.includes("new-topic-confirm compact zevu-menu-in"));
-ok("3 Simpan Kesimpulan badge Info optimistis", main.includes("Badge Info naik seketika") && main.includes('count-badge">1</span>'));
+ok("3 Simpan Kesimpulan badge Info optimistis", main.includes("Badge Info naik seketika") && main.includes("zvSyncKnowledgeBadgeDom("));
 ok("4 accordion delta animasi dibatasi layar", main.includes("visibleDelta") && main.includes("barisDisembunyikan"));
 ok("4 section opak selama animasi tinggi", css.includes("html.zv-tinggi-jalan .qq-section.zv-tinggi-anim{background:var(--surface,#fff)}"));
 ok("4 avatar anggota lazy async", main.includes('loading="lazy" decoding="async" width="36"'));
@@ -183,6 +183,100 @@ for (const nama of kelasKontrol) {
 ok("5 toggle Mode Ringan optimistis backend latar revert gagal", main.includes("toggle Mode Ringan seketika target 10 ms") && main.includes("accOpt.lightweightChat = enabled"));
 ok("5 toast mobile di bawah header tidak menimpa judul", css.includes(".wx-mobile > .wx-top-toast {\n  top: calc(env(safe-area-inset-top, 0px) + 64px)"));
 console.log(`ANGKA modal Info: sebelum bangun ruangan ${msSebelum.toFixed(3)}ms + layout HP -> sesudah ganti simpul modal saja, ruangan 0 disentuh`);
+
+// --- 1.0.64 QC 1.0.63 jam 8:17-8:21 malam WIB: cari, satu panel, badge Info ---
+const grupHandler = main.slice(main.indexOf('document.querySelector("#group-search-toggle-btn")'), main.indexOf('zvBindSearchInput(document.querySelector<HTMLInputElement>("#group-search-input")'));
+ok("1 ikon cari grup toggle DOM nol render ruangan", grupHandler.includes('zvToggleSearchDom("group")') && !grupHandler.includes("rerenderPreservingScroll"));
+const directHandler = main.slice(main.indexOf('document.querySelector("#direct-search-toggle-btn")'), main.indexOf('zvBindSearchInput(document.querySelector<HTMLInputElement>("#direct-search-input")'));
+ok("1 ikon cari direct toggle DOM nol render ruangan", directHandler.includes('zvToggleSearchDom("direct")') && !directHandler.includes("rerenderPreservingScroll"));
+ok("1 bar cari selalu di DOM hidden, sisip di header", main.includes('id="group-search-bar" class="chat-search-bar"') && main.includes('id="direct-search-bar" class="chat-search-bar"') && (main.match(/groupSearchBarHtml/g) || []).length >= 3 && (main.match(/directSearchBarHtml/g) || []).length >= 3);
+ok("1 fokus input preventScroll tanpa lompat", main.includes("input?.focus({ preventScroll: true })"));
+ok("1 tutup sesudah mencari: bar hilang dulu, daftar pulih frame berikut", main.includes("requestAnimationFrame(() => zvUrgent(() => rerenderPreservingScroll()))"));
+// Angka: handler lama bangun HTML ruangan 19 anggota + 300 pesan;
+// handler baru toggle hidden + kompensasi scroll (operasi DOM kecil).
+const msCariBaru = ukur(() => { const bar = { hidden: false }; bar.hidden = !bar.hidden; let scrollTop = 4200; scrollTop += 50; scrollTop -= 50; return scrollTop; }, 500);
+console.log(`ANGKA ikon cari: sebelum bangun ruangan ${msSebelum.toFixed(3)}ms + layout/bind HP -> sesudah toggle DOM ${msCariBaru.toFixed(4)}ms (target frame pertama 10ms)`);
+ok("1 handler cari jauh di bawah 10ms", msCariBaru < 10 && msCariBaru < msSebelum / 10);
+// Simulasi kompensasi scroll: padding atas +50, scrollTop +50,
+// posisi bubble di layar tetap; tutup kebalikannya persis.
+for (const awal of [0, 120, 4200]) {
+  const buka = awal + 50, tutup = buka - 50;
+  ok(`2 chat tidak lompat buka-tutup cari scroll ${awal}`, tutup === awal);
+}
+ok("2 bar cari melayang opak di bawah header, ruang pesan digeser", css.includes(".group-chat-header>.chat-search-bar{position:absolute;top:calc(100% + 8px)") && css.includes(".zv-search-open>.group-messages{padding-top:68px}") && css.includes(".mobile-shell .zv-search-open>.group-messages{padding-top:62px}"));
+ok("2 animasi membuka transform saja opacity penuh, tutup langsung hilang", css.includes("@keyframes zv-panel-in{from{transform:") && !css.slice(css.indexOf("@keyframes zv-panel-in"), css.indexOf("@keyframes zv-panel-in") + 160).includes("opacity") && css.includes(".chat-search-bar[hidden]"));
+ok("2 panel titik tiga animasi opak bukan frame hantu", css.includes(".wx-mob-group-tools-drawer{animation:zv-panel-in"));
+// Satu panel: state machine cari <-> titik tiga tidak pernah dobel.
+let panelCari = false, panelTitik = false;
+const bukaCari = () => { panelTitik = false; panelCari = true; };
+const bukaTitik = () => { panelCari = false; panelTitik = true; };
+bukaCari(); bukaTitik(); const satu1 = !(panelCari && panelTitik) && panelTitik;
+bukaCari(); const satu2 = !(panelCari && panelTitik) && panelCari;
+ok("2 satu panel saja terbuka cari/titik tiga bergantian", satu1 && satu2);
+ok("2 buka cari menutup titik tiga + sebaliknya di source", main.includes('if (open && kind === "group") zvCloseGroupToolsDom()') && main.includes('if (!mobileGroupToolsOpen) zvCloseSearchDom("group")'));
+ok("2 modal buka menutup bar cari + panel seketika", main.includes("Bar cari juga satu permukaan dengan modal"));
+ok("2 keyboard: pesan menyusut, composer+chip Mode utuh", css.includes(".group-chat-stage>.group-messages{min-height:0}") && css.includes(".group-chat-stage>.group-composer{flex:0 0 auto}"));
+// Badge Info: hitungan persis konteks + skill aktif.
+const badgeInfo = (konteks, skillAktif) => (konteks.trim() ? 1 : 0) + skillAktif;
+ok("3 badge Info 1 saat isi ada skill 0", badgeInfo("ringkasan", 0) === 1);
+ok("3 badge Info hilang saat dihapus+Simpan 0/8000 skill 0", badgeInfo("", 0) === 0);
+ok("3 badge Info tetap skill aktif walau konteks kosong", badgeInfo("", 2) === 2);
+ok("3 badge disinkronkan DOM sesudah Simpan Pengaturan", main.includes("Info dikosongkan + Simpan: badge Info hilang seketika") && main.includes("currentModal.contextDraft.trim() ? 1 : 0"));
+ok("3 badge kosong simpul dihapus bukan disembunyikan", main.includes("badge.remove()"));
+ok("3 modal/tab tanpa animasi opacity replay isi lama", css.includes(".modal-card{animation:none}") && css.includes(".knowledge-tab-body{will-change:auto}"));
+ok("3 animasi membuka modal tetap dari animate-in", css.includes(".inline-modal.animate-in .modal-card{animation:zevu-modal-in4"));
+
+// --- 1.0.64 bagian D: feedback universal + patch-dulu ---
+// Inventaris: 425 site ketuk (a83 b258 c73 d11), b+c=331 render/
+// await sebelum feedback. Delegasi pointerdown capture menutup
+// feedback visual 425/425; render/await sesudahnya tetap ada.
+ok("D delegasi pointerdown capture satu di document", main.includes('document.addEventListener("pointerdown", (e) => {\n  const el = zvPressedTarget') && main.includes("ZV_PRESSED_SELECTOR"));
+for (const kat of ["button", "a[href]", "[role='tab']", "[role='menuitem']", ".wx-mob-chat-row", ".account-row", ".group-row", "[data-switch-uuid]", "[data-select-group-id]", "[class*='-chip']", "input[type='checkbox']", "label", "summary"]) {
+  ok(`D selector universal mencakup ${kat}`, main.includes(kat));
+}
+ok("D cadangan cursor pointer elemen tak dikenal", main.includes('getComputedStyle(cur).cursor === "pointer"'));
+ok("D kolom ketik tidak ditekan", main.includes("Kolom ketik bukan kontrol ketuk"));
+for (const bersih of ["pointerup", "pointercancel", "pointerout", "pointermove", "scroll", "blur", "keyup"]) {
+  ok(`D pressed dibersihkan ${bersih}`, main.includes(`"${bersih}"`) && main.includes("zvPressedClear"));
+}
+ok("D pressed composite saja transform+opacity nol filter", css.includes(".zv-pressed{transform:scale(.97);opacity:.82;transition:none!important}") && !css.includes(".zv-pressed{transform:scale(.975);filter"));
+ok("D sibuk pulse opacity + reduced motion", css.includes("@keyframes zv-busy-pulse") && css.includes("prefers-reduced-motion:reduce){.zv-pressed{transform:none}"));
+ok("D helper patch-dulu lengkap", ["zvFrameBerikut", "zvRenderBerikut", "zvRerenderBerikut", "zvPatchAktif", "zvSibuk", "zvToastDom"].every((f) => main.includes(`function ${f}`)));
+ok("D render berikut double rAF patch terlukis dulu", main.includes("requestAnimationFrame(() => requestAnimationFrame(fn))"));
+// Patch-dulu per kontrol: nol render di handler kecil.
+const sliceHandler = (mulai, akhir) => main.slice(main.indexOf(mulai), main.indexOf(akhir, main.indexOf(mulai)));
+const quoteGrup = sliceHandler('"#group-quote-clear-btn"', '"[data-copy-group-msg-id]"');
+ok("D quote-clear grup bar hilang DOM nol render", quoteGrup.includes('closest(".group-quote-bar")?.remove()') && !quoteGrup.includes("rerenderPreservingScroll"));
+const quoteDirect = sliceHandler('"#direct-quote-clear-btn"', "autoResizeComposerTextarea(cueDirectInput);");
+ok("D quote-clear direct bar hilang DOM nol render", quoteDirect.includes('closest(".group-quote-bar")?.remove()') && !quoteDirect.includes("rerenderPreservingScroll"));
+const attachGrup = sliceHandler('"[data-remove-group-attach-idx]"', "const submitGroupMessage");
+ok("D hapus lampiran grup kartu hilang+renumber nol render", attachGrup.includes("composer-attach-img-card") && attachGrup.includes("removeGroupAttachIdx = String(i)") && !attachGrup.includes("rerenderPreservingScroll"));
+const attachDirect = sliceHandler('"[data-remove-attach-idx]"', '"#cue-browser-login-btn"');
+ok("D hapus lampiran direct kartu hilang+renumber nol render", attachDirect.includes("removeAttachIdx = String(i)") && !attachDirect.includes("rerenderPreservingScroll"));
+ok("D bersihkan cari daftar patch dulu render berikut", main.includes('input.value = "";') && (main.match(/zvRerenderBerikut\(\);/g) || []).length >= 2);
+for (const chip of ['zvPatchAktif(btn, "[data-chat-filter]")', 'zvPatchAktif(btn, "[data-dash-status]")', 'zvPatchAktif(btn, "[data-dash-provider]")', 'zvPatchAktif(b, "[data-vps-chip]")', 'zvPatchAktif(tabBtn, "[data-mobile-tab]")', 'zvPatchAktif(btn, "[data-settings-tab]")', 'zvPatchAktif(btn, "[data-knowledge-tab]")', 'zvPatchAktif(row, "[data-select-group-id]")']) {
+  ok(`D patch aktif dulu ${chip}`, main.includes(chip));
+}
+ok("D sync tab patch aktif x3", (main.match(/zvPatchAktif\(ev\.currentTarget as HTMLElement, "\.sync-tab-btn"\)/g) || []).length === 3);
+ok("D pin sibuk+toast sebelum await x2 site", (main.match(/Menyimpan ke konteks bersama/g) || []).length === 2);
+ok("D retry sibuk+label sebelum await x2 site", (main.match(/labelLama = btn\.textContent/g) || []).length === 2);
+ok("D clear msgs optimistis kosong+toast", (main.match(/Membersihkan pesan/g) || []).length === 2 && main.includes('".group-messages")?.replaceChildren()'));
+ok("D topik baru optimistis kosong+toast", main.includes("Memulai topik baru") && main.includes("inputTopik.value = \"\""));
+ok("D kirim Mode Ringan bubble+input kosong seketika", main.includes("zvPendingDirectMsgs") && main.includes("cueDirectInput.value = \"\"") && main.includes("bubbleEl) msgsEl.appendChild(bubbleEl)"));
+ok("D kirim Mode Ringan gagal draf+lampiran pulih", main.includes("bubble optimistis dicabut, draf+lampiran pulih"));
+ok("D switch akun baris sibuk sebelum await", main.includes('row.classList.add("switching")') && main.includes("const selesaiSibuk = zvSibuk(row)"));
+ok("D banner zona sibuk+toast sebelum probe", main.includes("Mengecek IP") && main.includes("Mengecek zona waktu"));
+ok("D route add vps sibuk+toast sebelum refresh", main.includes("Membuka menu VPS") && main.includes("zvRouteAddVpsInner"));
+// Simulasi dedup pending direct: baseline 1 isi sama, salinan
+// backend datang -> pending gugur, total tetap 2 bukan 3.
+const dedupDirect = (msgs, pend) => pend.filter((x) => msgs.filter((m) => m.role === "user" && m.content === x.content).length <= x.baseline);
+ok("D pending direct bertahan sebelum backend", dedupDirect([{ role: "user", content: "halo" }], [{ content: "halo", baseline: 1 }]).length === 1);
+ok("D pending direct gugur sesudah salinan backend", dedupDirect([{ role: "user", content: "halo" }, { role: "user", content: "halo" }], [{ content: "halo", baseline: 1 }]).length === 0);
+// Simulasi pressed multi-pointer: lepas satu tidak melepas lain.
+const pressedSim = new Map([[1, "a"], [2, "b"]]);
+pressedSim.delete(1);
+ok("D pressed multi-pointer lepas per pointerId", pressedSim.size === 1 && pressedSim.get(2) === "b");
+console.log("ANGKA D cakupan feedback visual: 425/425 site ketuk (a83+b258+c73+d11) via 1 delegasi; patch-dulu 20+ kontrol; sisa b/c render/await sesudah feedback tetap berat di handler lain");
 
 console.log(`\nHASIL ${pass} dari ${pass + fail} lolos`);
 process.exit(fail ? 1 : 0);

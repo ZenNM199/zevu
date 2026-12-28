@@ -160,13 +160,13 @@ jobs:
           cat > notes.md <<EOF
           ## Zevu $VERSION
 
-          Saya bereskan lima hal dari hasil QC saya sendiri:
+          Saya bereskan hasil QC saya sendiri:
 
-          - Semua ketukan sekarang responsif rata 10 ms: ruangan Dashboard, menu titik tiga, Info, tab Info Bersama, Skill, dan Peran, Batal, Simpan Pengaturan, Topik Baru, Simpan Kesimpulan, pilih teks, hapus, dan simpan. Animasi membuka tetap mulus.
-          - Mention nama sama tampil rapi bernomor, contohnya Bella 1 dan Bella 2 dengan foto masing-masing, dan masuk ke akun yang benar.
-          - Pratinjau browser rapat tanpa celah hitam, universal untuk semua akun.
-          - Browser naik full layar dengan header dua baris rapat, tulisan presisi dan muat.
-          - Ikon Mode Ringan semua akun langsung respon saat diketuk, pemberitahuannya rapi tidak menimpa judul.
+          - Ikon pencarian Room Chat langsung respon saat diketuk, bar cari rapi tidak menimpa bubble, chat tidak lompat, satu panel saja yang terbuka.
+          - Badge Info hilang saat Info dikosongkan, modal Info dan tabnya tanpa frame tumpang tindih.
+          - Semua tombol dan kontrol, termasuk yang bersembunyi di menu dan modal, memberi respon visual di frame pertama saat diketuk.
+          - Pratinjau browser benar-benar rapat: tombol Kontrol, header dua baris, tanpa celah hitam, naik full layar, universal untuk semua akun.
+          - Mention Bella 1 dan Bella 2, foto Room Chat, dan Mode Ringan tetap seperti sebelumnya.
           - WireGuard, SOCKS5, HTTP, SSH, VPS, dan Cek IP tetap jalan seperti sebelumnya.
 
           Paket \`id.zevu.app\`, update langsung menimpa versi sebelumnya, akun dan data tetap.
