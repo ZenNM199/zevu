@@ -10304,13 +10304,6 @@ body,
   color: #ffffff;
 }
 
-.wx-mobile > .wx-top-toast {
-  left: 50%;
-  top: calc(env(safe-area-inset-top, 0px) + 52px);
-  transform: translateX(-50%);
-  max-width: calc(100vw - 24px);
-}
-
 .wx-pane-toggle-group {
   display: inline-flex;
   align-items: center;
@@ -12429,7 +12422,6 @@ button:active,.btn:active,.mobile-nav-item:active,.me-cell:active{transform:scal
 @keyframes maam-slide-in{from{opacity:0;transform:translate3d(14px,0,0)}to{opacity:1;transform:translate3d(0,0,0)}}
 .modal-card,.mobile-quick-menu,.wx-quota-popover{animation:maam-slide-up .24s var(--ease-out);will-change:transform,opacity}
 .wx-mob-chat-list,.qq-section,.me-section,.me-profile-card{animation:maam-fade-in .2s var(--ease-out)}
-.account-row,.wx-mob-chat-row{content-visibility:auto;contain-intrinsic-size:auto 92px}
 img{transform:translateZ(0)}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
@@ -12755,13 +12747,9 @@ button:active,.btn:active,.mini-btn:active,.ghost-icon-btn:active,
 .mobile-nav-item.zevu-nav-pop .mobile-nav-icon{animation:zevu-nav-pop .34s var(--zevu-spring)}
 .mobile-nav-item.zevu-nav-pop .mobile-nav-label{animation:zevu-nav-pop .34s var(--zevu-spring)}
 /* Pindah tab: isi meluncur searah + memudar, sekali jalan */
-@keyframes zevu-view-in{from{opacity:0;transform:translate3d(var(--zevu-view-x,18px),0,0)}to{opacity:1;transform:translate3d(0,0,0)}}
-.mobile-im-body.zevu-view-in{animation:zevu-view-in .3s var(--zevu-ease);will-change:transform,opacity}
 /* Filter: pill aktif membal, baris masuk berurutan halus */
 @keyframes zevu-pill-pop{0%{transform:scale(.9)}60%{transform:scale(1.06)}100%{transform:scale(1)}}
 .wx-chat-filter-pill.zevu-pill-pop{animation:zevu-pill-pop .3s var(--zevu-spring)}
-@keyframes zevu-row-in{from{opacity:0;transform:translate3d(0,10px,0) scale(.995)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
-.wx-mob-chat-row.zevu-row-in,.account-row.zevu-row-in{animation:zevu-row-in .34s var(--zevu-ease) both;will-change:transform,opacity}
 /* Seret urutan: baris terangkat presisi, bayangan lembut merata */
 .wx-mob-chat-row.mob-dragging,.account-row.mob-dragging{
   box-shadow:0 14px 34px rgba(0,0,0,.28),0 0 0 1px color-mix(in srgb,var(--primary) 45%,transparent);
@@ -12815,9 +12803,7 @@ button:active,.btn:active,.mini-btn:active,.ghost-icon-btn:active,
 .chat-search-bar:focus-within{border-color:var(--primary)!important;box-shadow:0 0 0 3px var(--primary-soft)}
 /* Seg Langsung/Web + petir: pindah status meluncur, tidak lompat */
 .wx-mode-seg{transition:background-color .22s var(--zevu-ease),border-color .22s var(--zevu-ease)}
-.wx-mode-opt{transition:transform .2s var(--zevu-spring),background-color .22s var(--zevu-ease),color .22s var(--zevu-ease),opacity .18s var(--zevu-ease)}
 .wx-mode-opt:active{transform:scale(.94)}
-.lightweight-toggle-btn{transition:transform .2s var(--zevu-spring),background-color .22s var(--zevu-ease),color .22s var(--zevu-ease),opacity .18s var(--zevu-ease)}
 .lightweight-toggle-btn:active{transform:scale(.88)}
 .lightweight-toggle-btn.active{color:var(--primary)}
 /* Premium refine: tekan cepat masuk, membal spring saat lepas */
@@ -12825,8 +12811,6 @@ button,.btn,.wx-mob-chat-row,.account-row,.me-cell,.wx-chat-filter-pill,.accent-
   transition:transform .24s var(--zevu-spring),background-color .18s var(--zevu-ease),color .18s var(--zevu-ease),border-color .18s var(--zevu-ease),opacity .18s var(--zevu-ease)}
 button:active,.btn:active,.wx-mob-chat-row:active,.account-row:active,.me-cell:active,
 .wx-chat-filter-pill:active,.accent-chip:active{transition-duration:.09s}
-.mobile-im-body.zevu-view-in{animation-duration:.34s}
-.wx-mob-chat-row.zevu-row-in,.account-row.zevu-row-in{animation-duration:.38s}
 
 /* Back panah presisi tengah + petir nyala saja */
 .mobile-chat-back-btn{width:40px;height:40px;aspect-ratio:1/1;border-radius:50%!important;
@@ -12897,10 +12881,6 @@ html[data-theme="dark"] .lightweight-toggle-btn.active{color:#4ade80!important}
 .knowledge-tab{min-height:44px;padding:10px 2px;border-radius:11px;font-size:12px;font-weight:650;line-height:1.2;letter-spacing:-.4px;white-space:nowrap;overflow:visible;text-overflow:clip;display:flex;align-items:center;justify-content:center;text-align:center;transition:transform .24s var(--zevu-spring),background-color .18s var(--zevu-ease),color .18s var(--zevu-ease)}
 .knowledge-tab:active{transform:scale(.96);transition-duration:.09s}
 .wx-desktop>.wx-top-toast,.wx-mobile>.wx-top-toast{animation:none;will-change:transform,opacity;backface-visibility:hidden}
-.wx-top-toast.zevu-toast-in{animation:zevu-toast-in .42s cubic-bezier(.22,1.36,.36,1) both}
-@keyframes zevu-toast-in{from{opacity:0;transform:translate3d(-50%,-16px,0) scale(.94)}60%{opacity:1}to{opacity:1;transform:translate3d(-50%,0,0) scale(1)}}
-.download-toast{animation:zevu-toast-rise .38s cubic-bezier(.22,1.3,.36,1) both;will-change:transform,opacity}
-@keyframes zevu-toast-rise{from{opacity:0;transform:translate3d(0,10px,0) scale(.97)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
 
 /* ===== Zevu 1.0.15: d3motion-pro spring premium, semua klik =====
    Preset fisika d3motion (stiffness/damping) disampel jadi CSS linear():
@@ -12926,7 +12906,7 @@ button,.btn,.mini-btn,.ghost-icon-btn,.action-icon-btn,.mobile-nav-item,
 .wx-chat-filter-pill,.accent-chip,.settings-tab-btn,.knowledge-tab,.me-cell,
 .qq-section-head,.qq-group-item,.mobile-quick-item,.zevu-fab-item,.zevu-fab-main,
 .ai-logo-add,.setting-row,.wx-search-hit-row,.group-target-chip,.group-workflow-btn,
-.wx-mode-opt,.lightweight-toggle-btn,.group-send-btn,.mobile-chat-back-btn,
+.group-send-btn,.mobile-chat-back-btn,
 .dash-ops-cell .mini-btn,.tpl-item,.ext-item,.note-item,.quota-table-row,
 a[href],[role="button"],summary{
   transition:transform .45s var(--d3-settle),background-color .3s var(--d3-fade),
@@ -12971,23 +12951,17 @@ button:not(:disabled):active svg,.btn:active svg{transform:scale(.9);transition-
 .mobile-nav-icon{transition:transform .5s var(--d3-pop)}
 .mobile-nav-label{transition:opacity .3s var(--d3-fade),transform .45s var(--d3-settle)}
 /* Pindah tab: isi meluncur searah soft spring */
-.mobile-im-body.zevu-view-in{animation:zevu-view-in2 .48s var(--d3-soft) both}
-@keyframes zevu-view-in2{from{opacity:0;transform:translate3d(var(--zevu-view-x,22px),0,0) scale(.995)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
 /* Filter pill + baris masuk berurutan spring */
 .wx-chat-filter-pill.zevu-pill-pop{animation:zevu-pill-pop2 .5s var(--d3-pop) both}
 @keyframes zevu-pill-pop2{from{transform:scale(.86)}to{transform:scale(1)}}
-.wx-mob-chat-row.zevu-row-in,.account-row.zevu-row-in{animation:zevu-row-in2 .5s var(--d3-settle) both}
-@keyframes zevu-row-in2{from{opacity:0;transform:translate3d(0,14px,0) scale(.99)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
 /* Modal/menu/toast: soft/pop spring dari titik asal */
 .inline-modal.animate-in{animation:zevu-backdrop-in .3s var(--d3-fade) both}
 .inline-modal.animate-in .modal-card{animation:zevu-modal-in2 .5s var(--d3-soft) both;transform-origin:50% 88%}
 @keyframes zevu-modal-in2{from{opacity:0;transform:translate3d(0,26px,0) scale(.95)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
 .mobile-quick-menu{animation:zevu-menu-in2 .42s var(--d3-pop) both;transform-origin:top right}
 @keyframes zevu-menu-in2{from{opacity:0;transform:translate3d(0,-10px,0) scale(.92)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
-.wx-top-toast.zevu-toast-in{animation:zevu-toast-in2 .55s var(--d3-pop) both}
-@keyframes zevu-toast-in2{from{opacity:0;transform:translate3d(-50%,-20px,0) scale(.92)}to{opacity:1;transform:translate3d(-50%,0,0) scale(1)}}
-.download-toast{animation:zevu-toast-rise2 .5s var(--d3-pop) both}
-@keyframes zevu-toast-rise2{from{opacity:0;transform:translate3d(0,14px,0) scale(.95)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
+@keyframes zevu-toast-in2{from{transform:translate3d(-50%,-20px,0) scale(.92)}to{transform:translate3d(-50%,0,0) scale(1)}}
+@keyframes zevu-toast-rise2{from{transform:translate3d(0,14px,0) scale(.95)}to{transform:translate3d(0,0,0) scale(1)}}
 /* Menu tambah: item naik berurutan pop spring */
 .zevu-fab-stack{transition:opacity .3s var(--d3-fade),transform .45s var(--d3-settle)}
 .zevu-fab-item{transform:translate3d(0,14px,0) scale(.9);
@@ -13000,7 +12974,6 @@ button:not(:disabled):active svg,.btn:active svg{transform:scale(.9);transition-
 .zevu-fab-item:active{transform:scale(.95);transition-delay:0ms;transition-duration:.1s}
 .zevu-fab-main{transition:transform .5s var(--d3-pop),background-color .3s var(--d3-fade)}
 /* Seg/toggle/chevron/kuota: status meluncur, tidak lompat */
-.wx-mode-opt,.lightweight-toggle-btn{transition:transform .45s var(--d3-settle),background-color .3s var(--d3-fade),color .3s var(--d3-fade),opacity .3s var(--d3-fade)}
 .qq-section-head svg,.me-cell svg{transition:transform .45s var(--d3-settle)}
 .quota-bar-fill,.quota-table-row .quota-bar-fill{transition:width .7s var(--d3-soft)}
 .count-badge,.mobile-nav-badge{font-variant-numeric:tabular-nums}
@@ -13230,16 +13203,6 @@ html.zevu-zooming .settings-modal-card{backface-visibility:hidden;box-shadow:0 2
 .group-msg-pending{animation:zevu-pending-pulse 1.6s var(--d3-fade) infinite}
 @keyframes zevu-pending-pulse{0%,100%{opacity:.55}50%{opacity:1}}
 /* Buka Room Chat meluncur dari kanan, kembali meluncur dari kiri */
-.wx-mob-group-right.zevu-stage-in{animation:zevu-stage-in .44s var(--d3-soft) both;will-change:transform,opacity}
-@keyframes zevu-stage-in{
-  0%{opacity:0;transform:translate3d(34px,0,0) scale(.992)}
-  35%{opacity:1}
-  100%{opacity:1;transform:translate3d(0,0,0) scale(1)}}
-.mobile-im-body.zevu-stage-back{animation:zevu-stage-back .4s var(--d3-soft) both;will-change:transform,opacity}
-@keyframes zevu-stage-back{
-  0%{opacity:0;transform:translate3d(-26px,0,0) scale(.994)}
-  35%{opacity:1}
-  100%{opacity:1;transform:translate3d(0,0,0) scale(1)}}
 /* Modal keluar: kartu meluncur turun spring, backdrop memudar sekali */
 .inline-modal.zevu-modal-out{position:fixed;inset:0;z-index:999;animation:zevu-backdrop-out .28s var(--d3-fade) both}
 .inline-modal.zevu-modal-out .modal-card{animation:zevu-modal-out .3s var(--d3-soft) both;will-change:transform,opacity}
@@ -13264,12 +13227,6 @@ html.zevu-zooming .settings-modal-card{backface-visibility:hidden;box-shadow:0 2
 html.zevu-theme-fade,html.zevu-theme-fade body,html.zevu-theme-fade *{
   transition:background-color .38s var(--d3-fade),color .38s var(--d3-fade),
     border-color .38s var(--d3-fade),box-shadow .38s var(--d3-fade)!important}
-/* Kuota: kilau halus berjalan di bar, angka tabular tidak lompat */
-.quota-bar-fill{position:relative;overflow:hidden}
-.quota-bar-fill::after{content:"";position:absolute;inset:0;
-  background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.35) 50%,transparent 70%);
-  background-size:220% 100%;animation:zevu-quota-sheen 2.8s var(--d3-fade) infinite}
-@keyframes zevu-quota-sheen{0%{background-position:120% 0}55%,100%{background-position:-120% 0}}
 .quota-sync,.quota-plan-badge{font-variant-numeric:tabular-nums}
 /* Komposer tumbuh halus saat baris bertambah, kirim membal saat aktif */
 .group-chat-input{transition:height .2s var(--d3-soft)}
@@ -13294,7 +13251,7 @@ html.zevu-theme-fade,html.zevu-theme-fade body,html.zevu-theme-fade *{
 @media (prefers-reduced-motion:reduce){
   .group-msg.zevu-msg-in,.wx-mob-group-right.zevu-stage-in,.mobile-im-body.zevu-stage-back,
   .inline-modal.zevu-modal-out,.inline-modal.zevu-modal-out .modal-card,.wx-top-toast.zevu-toast-out,
-  .mobile-quick-menu>*,.stage-logo-tile,.quota-bar-fill::after,.group-msg-pending,
+  .mobile-quick-menu>*,.stage-logo-tile,.group-msg-pending,
   .group-status-pill.sending::before,.group-status-pill.streaming::before,
   .update-dot,.warn-dot{animation:none!important}
   html.zevu-theme-fade,html.zevu-theme-fade *{transition:none!important}
@@ -13329,15 +13286,8 @@ html.zevu-theme-fade,html.zevu-theme-fade body,html.zevu-theme-fade *{
 .mobile-quick-menu.zevu-menu-in>*:nth-child(3){animation-delay:70ms}
 .mobile-quick-menu.zevu-menu-in>*:nth-child(4){animation-delay:105ms}
 .mobile-quick-menu.zevu-menu-in>*:nth-child(5){animation-delay:140ms}
-.download-toast.zevu-toast-in{
-  animation:zevu-toast-rise2 .5s var(--d3-pop) both}
 /* Baris masuk filter Dashboard: jangan dari opacity 0 (terlihat kedip
    saat ganti filter cepat), cukup geser halus tetap terbaca. */
-.wx-mob-chat-row.zevu-row-in,.account-row.zevu-row-in{
-  animation:zevu-row-in3 .42s var(--d3-settle) both}
-@keyframes zevu-row-in3{
-  from{opacity:.35;transform:translate3d(0,10px,0) scale(.995)}
-  to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
 /* Performa: dock tanpa blur 14px di atas konten scroll (repaint mahal
    tiap frame scroll), permukaan nyaris solid tampilan sama. */
 .wx-mobile .mobile-bottom-nav{
@@ -13906,21 +13856,14 @@ html[data-theme="dark"] .zv-scrim{background:rgba(3,7,4,.58)}
 .inline-modal.animate-in .zevu-knowledge-card{animation:none}
 .zevu-modal-scrim{position:absolute;inset:0;z-index:0;pointer-events:none;-webkit-backdrop-filter:none;backdrop-filter:none}
 /* Pindah layar: transform saja, nol frame kosong/opacity 0 */
-.mobile-im-body.zevu-view-in{animation:zevu-view-in5 .32s var(--zevu-in) both}
+.mobile-im-body.zevu-view-in{animation:zevu-view-in5 .48s var(--d3-soft) both}
 @keyframes zevu-view-in5{from{transform:translate3d(var(--zevu-view-x,14px),0,0)}to{transform:translate3d(0,0,0)}}
-.wx-mob-group-right.zevu-stage-in{animation:zevu-stage-in5 .34s var(--zevu-in) both}
 @keyframes zevu-stage-in5{from{transform:translate3d(26px,0,0)}to{transform:translate3d(0,0,0)}}
-.mobile-im-body.zevu-stage-back{animation:zevu-stage-back5 .32s var(--zevu-in) both}
 @keyframes zevu-stage-back5{from{transform:translate3d(-20px,0,0)}to{transform:translate3d(0,0,0)}}
 /* Menu cepat/toast: rasa sama, kurva tidak habis di paruh pertama */
 .mobile-quick-menu.zevu-menu-in{animation:zevu-menu-in5 .3s var(--zevu-in) both;transform-origin:top right}
 @keyframes zevu-menu-in5{from{opacity:0;transform:translate3d(0,-8px,0) scale(.96)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
 .mobile-quick-menu.zevu-menu-in>*{animation-duration:.28s;animation-timing-function:var(--zevu-in)}
-.wx-top-toast.zevu-toast-in{animation:zevu-toast-in5 .34s var(--zevu-in) both}
-@keyframes zevu-toast-in5{from{opacity:0;transform:translate3d(-50%,-14px,0) scale(.96)}to{opacity:1;transform:translate3d(-50%,0,0) scale(1)}}
-.download-toast.zevu-toast-in{animation:zevu-toast-rise5 .34s var(--zevu-in) both}
-@keyframes zevu-toast-rise5{from{opacity:0;transform:translate3d(0,10px,0) scale(.98)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
-.wx-mob-chat-row.zevu-row-in,.account-row.zevu-row-in{animation-timing-function:var(--zevu-in);animation-duration:.34s}
 /* Pop up Cek IP: scrim + kartu SAUDARA, tanpa backdrop-filter (kaca
    97% opak, tampilan sama, nol ghost teks latar), WAAPI satu kurva */
 :root{--zv-glass:color-mix(in srgb,var(--primary) 5%,#FCFDF8)}
@@ -13937,15 +13880,10 @@ html[data-theme="dark"]{--zv-glass:color-mix(in srgb,var(--primary) 7%,#111713)}
 .zv-fc-box.zv-anim{animation:zv-list-in5 .3s var(--zevu-in) both}
 @keyframes zv-list-in5{from{opacity:0;transform:translate3d(0,-6px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
 .zv-picker.open .zv-pick-list{animation:none;transform-origin:50% 0}
-/* Progres composited; kilau kuota transform, diam saat modal/pop up */
+/* Progres composited. Bar kuota diam: kilau infinite per bar dibuang
+   1.0.65 (200-300 layer will-change di Dashboard 100 akun). */
 .zv-prog i{width:100%;transform-origin:0 50%;transition:transform .4s var(--zevu-in)}
 .zv-prog.indet i{width:42%;transition:none}
-.quota-bar-fill::after{inset:0 auto 0 0;width:55%;background-size:auto;
-  background:linear-gradient(100deg,transparent,rgba(255,255,255,.35),transparent);
-  animation:zevu-quota-sheen5 2.8s ease-in-out infinite;will-change:transform}
-@keyframes zevu-quota-sheen5{0%{transform:translateX(-180%)}55%,100%{transform:translateX(320%)}}
-body:has(.inline-modal) .quota-bar-fill::after,
-body:has(#zv-pop-root:not(:empty)) .quota-bar-fill::after{animation-play-state:paused}
 /* VPS: tinggi status tetap (snapshot antara dulu melompatkan isi 39px),
    wadah pesan dipesan satu baris, spinner kecil di tombol yang beraksi */
 .vps-profile-row[data-vps-row] .vps-profile-main>small:first-of-type{min-height:2.8em}
@@ -14005,7 +13943,6 @@ body:has(#zv-pop-root:not(:empty)) .quota-bar-fill::after{animation-play-state:p
    modal menutupinya — tidak terlihat, jadi nol efek yang hilang;
    begitu modal tutup jalan lagi persis sama. Animasi di dalam modal
    (spinner kapsul dll) tidak disentuh. */
-body:has(.inline-modal) .mobile-im-body .quota-bar-fill::after,
 body:has(.inline-modal) .mobile-im-body .stage-logo-tile,
 body:has(.inline-modal) .mobile-bottom-nav .warn-dot,
 body:has(.inline-modal) .mobile-bottom-nav .update-dot{animation-play-state:paused}
@@ -14318,8 +14255,6 @@ html[data-theme="dark"] .mobile-shell .group-input-row{
   background:rgba(0,0,0,.45);opacity:0;transition:opacity .24s}
 .zv-sheet-wrap.in::before{opacity:1}
 .zv-sheet{position:relative}
-/* Toast tidak pernah masuk status bar. */
-.wx-mobile>.wx-top-toast{top:max(env(safe-area-inset-top,0px),10px)}
 /* Menu cepat ikut zoom lebarnya juga (z150 terukur kiri -48px,
    keluar layar: 280px mentah jadi 420px di layar 390). */
 .wx-mobile .mobile-quick-menu{width:min(280px,calc(100vw/var(--zevu-zoom,1) - 24px))}
@@ -14560,13 +14495,11 @@ html[data-theme="dark"][data-accent="teal"] .wx-mobile::before{background:#071d1
 .inline-modal.animate-in{animation:none}
 .inline-modal.animate-in .modal-card{animation:zevu-modal-in4 .42s var(--d3-soft) both}
 .inline-modal.animate-in .zevu-knowledge-card{animation:zevu-knowledge-in2 .42s var(--d3-soft) both;transform-origin:50% 0}
-.mobile-im-body.zevu-view-in{animation:zevu-view-in2 .48s var(--d3-soft) both}
-.wx-mob-group-right.zevu-stage-in{animation:zevu-stage-in .44s var(--d3-soft) both;will-change:transform,opacity}
-.mobile-im-body.zevu-stage-back{animation:zevu-stage-back .4s var(--d3-soft) both;will-change:transform,opacity}
+.wx-mob-group-right.zevu-stage-in{animation:zevu-stage-in5 .44s var(--d3-soft) both}
+.mobile-im-body.zevu-stage-back{animation:zevu-stage-back5 .4s var(--d3-soft) both}
 .mobile-quick-menu.zevu-menu-in{animation:zevu-menu-in2 .42s var(--d3-pop) both;transform-origin:top right}
 .mobile-quick-menu.zevu-menu-in>*{animation:zevu-menu-item-in .38s var(--d3-pop) both}
 .download-toast.zevu-toast-in{animation:zevu-toast-rise2 .5s var(--d3-pop) both}
-.wx-mob-chat-row.zevu-row-in,.account-row.zevu-row-in{animation:zevu-row-in3 .42s var(--d3-settle) both}
 /* lembar Pindah Akun opak: wadah tidak lagi memudar (opacity wadah
    membuat lembarnya tembus pandang selama naik, video Owner) */
 .zv-sheet-wrap{opacity:1;transition:none}
@@ -14598,8 +14531,8 @@ button:not(:disabled):active,.btn:active{transition-duration:.07s}
 /* QC HP 0.2.6: tinggi beneran satu mesin (tirai clip dibuang);
    anak langsung kotak yang beranimasi tidak boleh menyusut. */
 .zv-tinggi-anim>*{flex-shrink:0!important}
-/* toast masuk balik kurva asli Zevu (in2), bukan versi 5 yang kaku;
-   keluarnya kebalikan persis di JS. Banner kepotong masuk halus. */
+/* Toast masuk satu kanonis: kurva asli Zevu (in2) transform saja,
+   opacity selalu 1, nol WAAPI ganda di JS. Banner sama. */
 .wx-top-toast.zevu-toast-in{animation:zevu-toast-in2 .55s var(--d3-pop) both}
 .zv-cut-banner{animation:zevu-toast-rise2 .5s var(--d3-pop) both}
 @media (prefers-reduced-motion:reduce){.zv-cut-banner{animation:none}}
@@ -14883,8 +14816,11 @@ html[data-theme="dark"]{
    Gerak tekan transform tetap hidup. */
 .workflow-mode-btn,.settings-tab-btn,.pool-source-tab,.knowledge-tab,
 .wx-chat-filter-pill,.accent-chip,.group-target-chip,.notify-preset-btn,
-.cue-agent-pill-btn,.wx-mode-opt,.lightweight-toggle-btn,.group-workflow-btn{
+.cue-agent-pill-btn,.group-workflow-btn{
   transition:transform .45s var(--d3-settle)}
+/* Toggle Mode Ringan/Web satu kanonis: transform .12s saja, warna
+   ganti frame ketuk yang sama (nol ghost dua pill berwarna). */
+.wx-mode-opt,.lightweight-toggle-btn{transition:transform .12s var(--d3-follow)}
 
 /* QC 0.2.9 video 326+9f: tinggi komposer tidak dianimasikan. Teks,
    layout tall, dan tinggi berubah di tugas yang sama; transition
@@ -15040,7 +14976,6 @@ html[data-theme="dark"]{
    kembali persis begitu animasi selesai atau dibatalkan. */
 html.zv-tinggi-jalan .mobile-bottom-nav{
   -webkit-backdrop-filter:none!important;backdrop-filter:none!important}
-html.zv-tinggi-jalan .quota-bar-fill::after{animation-play-state:paused}
 html.zv-tinggi-jalan .qq-section{contain:layout style;box-shadow:none}
 html.zv-tinggi-jalan .qq-section.zv-tinggi-anim{background:var(--surface,#fff)}
 /* QC HP 0.3.4 kapsul sync: SATU animasi. Dulu kapsul yang sama menjalankan
@@ -15293,15 +15228,15 @@ html[data-theme="dark"] .zv-btn.ghost.danger{border-color:rgba(248,113,113,.5)}
 .zv-sheet .btn:active,.zv-sheet .zv-btn:active{
   box-shadow:none!important}
 
-/* ===== QC 1.0.52 lembar Pindah Akun mulus =====
-   Posisi kunci 70% TIDAK diubah. Yang dibayar tiap frame scroll
-   dipangkas: lembar layer sendiri (bayangan raster sekali, bukan
-   ikut repaint daftar), baris di luar layar tidak dirender
-   (content-visibility, tinggi baris tetap 66px = padding 10+10 +
-   avatar 46), momentum scroll sentuh eksplisit. */
-.zv-sheet{will-change:transform}
+/* 1.0.65 lembar Pindah Akun: will-change permanen + content-visibility
+   baris DIBUANG (akar nama tumpang tindih: tinggi intrinsik tebakan
+   tidak sama tinggi render). Tinggi baris dikunci 66px = padding
+   10+10 + avatar 46, line-height nama/sub tetap, momentum eksplisit. */
 .zv-sheet-list{-webkit-overflow-scrolling:touch;scroll-behavior:auto}
-.zv-sheet-row{content-visibility:auto;contain-intrinsic-size:auto 66px}
+.zv-sheet-row{height:66px;box-sizing:border-box;flex:none}
+.zv-sheet-row:active{transform:scale(.99)}
+.zv-sheet-txt b{line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zv-sheet-txt small{line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .zv-sheet-ava img{-webkit-user-drag:none;user-select:none}
 
 /* 1.0.58 QC Owner: daftar 100 akun ringan. Baris diisolasi layout/style
@@ -15312,11 +15247,11 @@ html[data-theme="dark"] .zv-btn.ghost.danger{border-color:rgba(248,113,113,.5)}
 
 .wx-group-foto{display:block}.wx-group-foto img{width:100%;height:100%;object-fit:cover;display:block}.zv-room-foto{width:34px;height:34px;flex:0 0 34px;border-radius:10px;overflow:hidden;display:inline-flex}.zv-room-foto img{width:100%;height:100%;object-fit:cover;display:block}
 
-/* 1.0.64 bagian D: tertekan universal + sibuk, transform/opacity
-   saja (composite, nol paint filter, nol layout). transition:none
+/* Tertekan universal + sibuk, transform saja (opacity .82 dibuang
+   1.0.65: kartu/baris tembus pandang). transition:none
    supaya feedback frame pertama tidak menunggu transisi kontrol;
    animasi membuka permukaan tidak disentuh, menutup tetap hilang. */
-.zv-pressed{transform:scale(.97);opacity:.82;transition:none!important}
+.zv-pressed{transform:scale(.97);transition:none!important}
 .zv-busy{animation:zv-busy-pulse .8s ease-in-out infinite alternate}
 @keyframes zv-busy-pulse{from{opacity:.55}to{opacity:.88}}
 @media (prefers-reduced-motion:reduce){.zv-pressed{transform:none}.zv-busy{animation:none;opacity:.6}}

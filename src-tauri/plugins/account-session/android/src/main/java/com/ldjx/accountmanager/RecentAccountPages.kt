@@ -18,19 +18,17 @@ import android.webkit.WebViewClient
 import androidx.webkit.WebViewCompat
 
 internal object RecentAccountPages : ComponentCallbacks2 {
-    // Parkir hangat LRU (QC HP 19 Des 2026). Dulu efektif cuma SATU
-    // halaman parkir (batas 2, take() memangkas sisa ke 1) dan
-    // kedaluwarsa 120 detik, jadi bolak-balik tiga akun saja selalu
-    // dingin -- padahal di video Owner halaman hangat tampil <0,3
-    // detik. Sekarang sampai 3 halaman parkir di HP RAM >=7 GB (POCO
-    // F5 8/12 GB; renderer chat AI kira-kira 150-300 MB per halaman,
-    // tiga parkir ter-pause + prioritas dilepas masih jauh di bawah
-    // RAM-nya, angka konservatif karena MB aslinya cuma HP yang bisa
-    // ukur), 2 di >=5 GB, 1 di bawahnya, nol di low-RAM. Umur 10
-    // menit: halaman ter-pause tidak menjalankan timer, yang dibuang
-    // saat memori rendah tetap semuanya. Pramuat akun yang belum
-    // diketuk SENGAJA tidak ada: membakar RAM/jaringan buat tebakan,
-    // sedangkan yang Owner pakai berulang sudah hangat dari sini.
+    // Parkir hangat LRU (QC HP 19 Des 2026; batas 1.0.65). Batas 3
+    // lama membuat rotasi 4 akun PASTI dingin di akun keempat
+    // (LRU membuang yang paling lama sebelum sempat dipakai lagi),
+    // jadi RAM >=7 GB sekarang 5 parkir -- rotasi 4-5 akun semua
+    // hangat. Batasnya dinamis dari availMem saat itu juga, bukan
+    // cuma totalMem: RAM bebas menyempit = batas ikut turun dan
+    // trim membuang kelebihannya; lowMemory/low-RAM tetap trim(0)
+    // semuanya. Umur 10 menit: halaman ter-pause tidak menjalankan
+    // timer. Pramuat akun yang belum diketuk SENGAJA tidak ada:
+    // membakar RAM/jaringan buat tebakan, sedangkan yang Owner
+    // pakai berulang sudah hangat dari sini.
     private const val IDLE_TIMEOUT_MS = 600_000L
     private data class Entry(val view: WebView, val expiresAt: Long)
 
@@ -59,20 +57,72 @@ internal object RecentAccountPages : ComponentCallbacks2 {
             app.registerComponentCallbacks(this)
         }
         val info = ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
-        parkLimit = when {
-            info.totalMem >= 7_000_000_000L -> 3
-            info.totalMem >= 5_000_000_000L -> 2
+        val dasar = when {
+            info.totalMem >= 7_000_000_000L -> 5
+            info.totalMem >= 5_000_000_000L -> 3
             else -> 1
         }
+        // Batas dinamis availMem: renderer chat AI kira-kira
+        // 150-300 MB per halaman parkir ter-pause. RAM bebas di
+        // bawah ~900 MB cuma satu yang dipertahankan; makin lega
+        // makin naik sampai batas dasarnya. Angka konservatif
+        // karena MB aslinya cuma HP yang bisa ukur.
+        val dinamis = when {
+            info.availMem >= 2_500_000_000L -> 5
+            info.availMem >= 1_600_000_000L -> 4
+            info.availMem >= 900_000_000L -> 2
+            else -> 1
+        }
+        parkLimit = minOf(dasar, dinamis)
         return !manager.isLowRamDevice && !info.lowMemory
     }
 
-    private fun isReusable(view: WebView, spec: AndroidAccountSessionSpec): Boolean {
+    // Satu-satunya syarat halaman boleh diparkir/dipakai lagi:
+    // URL-nya di host yang diizinkan spec + profil WebView-nya
+    // persis uuid akun ini. Pemanggil TIDAK menambah syarat lain
+    // (committedAuthority/input/popup lama dibuang di 1.0.65:
+    // halaman yang baru commit tapi input belum dibuka, atau yang
+    // pop up auth-nya baru ditutup, tetap halaman hangat sah).
+    // Pengecualian jalur (proxy/VPS/WireGuard) tetap fail-closed
+    // di park()/take() pemanggil, bukan di sini.
+    internal fun isReusable(view: WebView, spec: AndroidAccountSessionSpec): Boolean {
         val uri = view.url?.let(Uri::parse) ?: return false
         val entryHost = Uri.parse(spec.entryUrl).host ?: return false
         return AccountSessionCoordinator.hostMatchesAllowed(uri, listOf(entryHost)) &&
             AccountSessionCoordinator.hostMatchesAllowed(uri, spec.allowedHosts) &&
             runCatching { WebViewCompat.getProfile(view).name == spec.uuid }.getOrDefault(false)
+    }
+
+    // URL chat terakhir per akun (1.0.65): muatan dingin membuka
+    // chat terakhir akun itu, bukan entry akar yang memaksa situs
+    // memuat ulang daftar + mengalihkan sendiri (chat datang
+    // bertahap tumpang tindih di layar). Disimpan saat halaman
+    // commit / riwayat berubah, dibaca hanya kalau host-nya masih
+    // persis host entry + daftar izin spec -- URL basi/asing tidak
+    // pernah dimuat. Kunci per provider+uuid, isolasi profil utuh.
+    private fun urlDiizinkan(spec: AndroidAccountSessionSpec, url: String?): String? {
+        val bersih = url?.takeIf { it.isNotBlank() && it != "about:blank" } ?: return null
+        val uri = runCatching { Uri.parse(bersih) }.getOrNull() ?: return null
+        if (!uri.scheme.equals("https", ignoreCase = true)) return null
+        val entryHost = Uri.parse(spec.entryUrl).host ?: return null
+        return bersih.takeIf {
+            AccountSessionCoordinator.hostMatchesAllowed(uri, listOf(entryHost)) &&
+                AccountSessionCoordinator.hostMatchesAllowed(uri, spec.allowedHosts)
+        }
+    }
+
+    fun simpanUrlTerakhir(context: Context, spec: AndroidAccountSessionSpec, url: String?) {
+        val bersih = urlDiizinkan(spec, url) ?: return
+        context.applicationContext
+            .getSharedPreferences("zevu-akun-url", Context.MODE_PRIVATE)
+            .edit().putString("${spec.providerId}/${spec.uuid}", bersih).apply()
+    }
+
+    fun urlTerakhir(context: Context, spec: AndroidAccountSessionSpec): String? {
+        val tersimpan = context.applicationContext
+            .getSharedPreferences("zevu-akun-url", Context.MODE_PRIVATE)
+            .getString("${spec.providerId}/${spec.uuid}", null)
+        return urlDiizinkan(spec, tersimpan)
     }
 
     fun take(context: Context, spec: AndroidAccountSessionSpec): WebView? {

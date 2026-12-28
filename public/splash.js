@@ -1,1 +1,4 @@
-(function(){var e=document.getElementById("zvsp");if(!e)return;var t0=performance.now();function done(){if(!e)return;e.classList.add("zvsp-out");var x=e;e=null;setTimeout(function(){x.remove()},260)}var iv=setInterval(function(){var app=document.getElementById("app");var ready=app&&app.children.length>0;var el=performance.now()-t0;if((ready&&el>=2900)||el>=5200){clearInterval(iv);done()}},100)})();
+/* 1.0.65: splash dilepas sinkron dari main.ts sesudah paint pertama
+   aplikasi (satu rAF), langsung hilang tanpa fade. Penahan minimum +
+   polling + fade lama dibuang (akar splash nempel). Animasi
+   logo/ZEVU/AI Space di splash.css tidak berubah. */

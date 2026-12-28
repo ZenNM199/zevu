@@ -1965,11 +1965,26 @@ systemDarkQuery.addEventListener("change", () => {
 
 let snapshot: ManagerSnapshot | null = null;
 let hoverPrewarmTimer: number | null = null;
-// Zevu 1.0.1 anti-stuck: render penuh menghancurkan elemen yang sedang
-// diketuk bila snapshot backend datang di tengah tekanan jari -> ketukan
-// hilang, terasa tidak bisa ditekan. Tunda render selama pointer aktif,
-// gabungkan badai snapshot jadi satu render, lewati snapshot identik.
-let pointerActive = false;
+/* 1.0.65 penahan render LATAR diganti akar: dulu jari menempel
+   (pointerdown..up) menahan semua render, jadi snapshot yang datang
+   selagi jari diam di daftar Dashboard tertunda lalu membongkar
+   daftar di bawah jari = baris tumpang tindih/loncat. Sekarang yang
+   ditahan hanya selagi scroll belum diam: scrollend, atau idle
+   120ms sesudah event scroll terakhir. Render mendesak dari ketukan
+   Owner (zvUrgent) tidak pernah ditahan penahan ini. */
+let zvScrollJalan = false;
+let zvScrollDiamTimer: number | null = null;
+function zvScrollDiam(): void {
+  zvScrollJalan = false;
+  if (zvScrollDiamTimer !== null) { window.clearTimeout(zvScrollDiamTimer); zvScrollDiamTimer = null; }
+  if (pendingRenderAfterPointer && !zvAnimHolds) scheduleBackendRender();
+}
+document.addEventListener("scroll", () => {
+  zvScrollJalan = true;
+  if (zvScrollDiamTimer !== null) window.clearTimeout(zvScrollDiamTimer);
+  zvScrollDiamTimer = window.setTimeout(zvScrollDiam, 120);
+}, { capture: true, passive: true });
+document.addEventListener("scrollend", zvScrollDiam, { capture: true, passive: true });
 let zevuModalClosing = false;
 /* QC 0.2.3 kedip sesekali: animasi tutup modal memang sudah ditahan,
    tapi pop up Cek IP, picker, lembar switch, menu Balas/Salin dan kapsul
@@ -2032,17 +2047,139 @@ function zvSibuk(el: HTMLElement | null | undefined): () => void {
 /* Toast sisip DOM tanpa render (showInlineNotice me-render).
    Render berikutnya menggantinya dari snapshot.notice seperti
    biasa; tanpa render ia hilang sendiri. */
-function zvToastDom(text: string): void {
+/* 1.0.65 splash: dilepas sinkron sesudah paint pertama aplikasi
+   (satu rAF), langsung hilang tanpa fade. Minimum 2900ms + polling
+   + fade di splash.js dibuang; animasi logo/ZEVU/AI Space persis. */
+let zvSplashDilepas = false;
+function zvLepasSplash(): void {
+  if (zvSplashDilepas) return;
+  zvSplashDilepas = true;
+  requestAnimationFrame(() => document.getElementById("zvsp")?.remove());
+}
+/* 1.0.65 cache HTML daftar chat per filter (Semua/RoomChat/provider).
+   Ganti filter mengganti hanya .im-chat-list/.wx-chat-list dari cache
+   di tugas ketuk yang sama, shell (header/cari/pil/nav) tidak
+   dirender ulang dan listener shell tidak di-bind ulang. Cache
+   dikosongkan tiap render yang mengubah DOM, daftar filter aktif
+   disimpan sesudah render, filter lain dibangun satu-satu saat idle.
+   Cache kosong saat diketuk: bangun daftar filter itu saja sinkron
+   (tetap nol shell), lalu simpan. */
+const zvFilterListCache = new Map<string, string>();
+let zvFilterIdleToken = 0;
+function zvFilterCacheKey(mobile: boolean, filter: string): string {
+  return `${mobile ? "m" : "d"}:${filter}`;
+}
+function zvInvalidateFilterCache(): void {
+  zvFilterListCache.clear();
+  zvFilterIdleToken += 1;
+}
+function zvJadwalCacheFilter(state: ManagerSnapshot, mobile: boolean): void {
+  const token = ++zvFilterIdleToken;
+  const pills = buildChatPlatformFilterPills(state).map((x) => x.id);
+  let i = 0;
+  const jadwal = (fn: () => void) => {
+    const ric = (window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void;
+    }).requestIdleCallback;
+    if (ric) ric(fn, { timeout: 800 });
+    else window.setTimeout(fn, 60);
+  };
+  const langkah = () => {
+    if (token !== zvFilterIdleToken || snapshot !== state) return;
+    if (mobile && mobileMessagesQuery.trim()) return;
+    while (i < pills.length && zvFilterListCache.has(zvFilterCacheKey(mobile, pills[i]))) i += 1;
+    if (i >= pills.length) return;
+    const f = pills[i]; i += 1;
+    const html = mobile ? zvMobileChatListHtml(state, f) : renderDesktopChatsTab(state, "", f);
+    if (html.includes(mobile ? "im-chat-list" : "wx-chat-list")) {
+      zvFilterListCache.set(zvFilterCacheKey(mobile, f), html);
+    }
+    jadwal(langkah);
+  };
+  jadwal(langkah);
+}
+/* 1.0.65 toggle Mode Ringan keluar callCommand: nol busy global
+   (toggle lama diam-diam gagal saat perintah lain jalan), nol render
+   penuh sesudahnya. Ikon + toast di frame ketuk yang sama, invoke di
+   latar, snapshot disimpan tanpa lukis ulang, ketukan cepat per akun
+   digabung last-wins (satu invoke berjalan, keinginan terakhir yang
+   dikirim), gagal = revert ikon+data + toast error. Pindah permukaan
+   segmen Ringan/Web jalan sesudah backend mengiyakan keadaan akhir. */
+interface ZvLightEntry {
+  providerId: string; uuid: string; desired: boolean; confirmed: boolean;
+  running: boolean; afterOk: (() => Promise<void>) | null;
+}
+const zvLightQueue = new Map<string, ZvLightEntry>();
+function zvPatchLightDom(uuid: string, enabled: boolean): void {
+  document.querySelectorAll<HTMLElement>(`[data-toggle-lightweight-uuid="${CSS.escape(uuid)}"]`)
+    .forEach((b) => {
+      b.classList.toggle("active", enabled);
+      b.dataset.lightweightEnabled = enabled ? "1" : "0";
+    });
+  const acc = snapshot?.accounts.find((a) => a.uuid === uuid);
+  if (acc) acc.lightweightChat = enabled;
+  zvInvalidateFilterCache();
+}
+function zvToggleLightweight(
+  providerId: string, uuid: string, enabled: boolean,
+  afterOk: (() => Promise<void>) | null = null
+): void {
+  // toggle Mode Ringan seketika target 10 ms: ikon+toast dulu.
+  zvPatchLightDom(uuid, enabled);
+  zvToastDom(enabled ? t("lightweight_chat_enabled") : zvL("Mode Web Aktif", "Web Mode On"));
+  const key = `${providerId}:${uuid}`;
+  let entry = zvLightQueue.get(key);
+  if (!entry) {
+    entry = { providerId, uuid, desired: enabled, confirmed: !enabled, running: false, afterOk };
+    zvLightQueue.set(key, entry);
+  } else {
+    entry.desired = enabled;
+    entry.afterOk = afterOk;
+  }
+  if (entry.running) return;
+  entry.running = true;
+  const ent: ZvLightEntry = entry;
+  void (async () => {
+    try {
+      while (ent.desired !== ent.confirmed) {
+        const kirim = ent.desired;
+        const nextSnap = await invoke<ManagerSnapshot>("set_account_lightweight_chat", {
+          providerId: ent.providerId, uuid: ent.uuid, enabled: kirim,
+        });
+        ent.confirmed = kirim;
+        // Snapshot disimpan tanpa lukis ulang; notice backend tidak
+        // ditampilkan lagi (toast frame ketuk sudah tampil).
+        snapshot = { ...nextSnap, notice: null };
+        const acc = snapshot.accounts.find(
+          (a) => a.providerId === ent.providerId && a.uuid === ent.uuid);
+        if (acc) acc.lightweightChat = ent.desired;
+      }
+      const selesai = ent.afterOk;
+      ent.afterOk = null;
+      if (selesai) await selesai();
+    } catch (err) {
+      ent.desired = ent.confirmed;
+      ent.afterOk = null;
+      zvPatchLightDom(ent.uuid, ent.confirmed);
+      zvToastDom(zvHumanError(err), true);
+    } finally {
+      ent.running = false;
+      if (ent.desired === ent.confirmed) zvLightQueue.delete(key);
+    }
+  })();
+}
+function zvToastDom(text: string, error = false): void {
   let el = document.querySelector<HTMLElement>("#wx-top-toast");
   if (!el) {
     el = document.createElement("div");
     el.id = "wx-top-toast";
     (document.querySelector(".wx-mobile, .wx-desktop") ?? document.body).appendChild(el);
   }
-  el.className = "wx-top-toast zevu-toast-in is-info";
+  el.className = `wx-top-toast zevu-toast-in ${error ? "is-error" : "is-info"}`;
   el.setAttribute("role", "status");
   el.setAttribute("aria-live", "polite");
-  el.innerHTML = '<span class="wx-top-toast-dot" aria-hidden="true"></span><span class="wx-top-toast-text"></span>';
+  el.innerHTML = '<span class="wx-top-toast-dot" aria-hidden="true"></span><span class="wx-top-toast-text"></span><button class="wx-top-toast-close" type="button" aria-label="Tutup">×</button>';
+  el.querySelector(".wx-top-toast-close")?.addEventListener("click", () => el.remove());
   const teks = el.querySelector<HTMLElement>(".wx-top-toast-text");
   if (teks) teks.textContent = text;
   const simpul = el;
@@ -2058,7 +2195,7 @@ function zvHoldRender(maxMs = 420): () => void {
   const release = () => {
     if (done) return; done = true;
     zvAnimHolds = Math.max(0, zvAnimHolds - 1);
-    if (!zvAnimHolds && pendingRenderAfterPointer && !pointerActive) {
+    if (!zvAnimHolds && pendingRenderAfterPointer && !zvScrollJalan) {
       // 0.2.5: jangan bongkar layar di frame persis animasi selesai
       // (terbaca kedip di ekor gerakan); gabung ke jadwal 180ms yang ada.
       scheduleBackendRender();
@@ -2290,7 +2427,11 @@ function zvMorphChildren(oldP: Node, newP: Node): void {
     if (match) {
       used.add(match); node = match;
       if (match instanceof Element && nk instanceof Element) {
-        if (match.outerHTML === nk.outerHTML) { /* subpohon sama persis */ }
+        const zvSigLama = (match as HTMLElement).dataset?.zvRegionSig;
+        if (zvSigLama && zvSigLama === (nk as HTMLElement).dataset?.zvRegionSig) {
+          /* 1.0.65 funnel: region signature sama = subpohon tidak
+             dibandingkan outerHTML per simpul sama sekali. */
+        } else if (match.outerHTML === nk.outerHTML) { /* subpohon sama persis */ }
         else { zvMorphAttrs(match, nk);
         if (!(match instanceof HTMLTextAreaElement)) zvMorphChildren(match, nk); }
       } else if (match.nodeValue !== nk.nodeValue) match.nodeValue = nk.nodeValue;
@@ -2304,16 +2445,339 @@ function zvMorphChildren(oldP: Node, newP: Node): void {
   oldKids.forEach((k) => { if (!used.has(k) && k.parentNode === oldP) oldP.removeChild(k); });
 }
 /** Tambal layar yang sama. true = berhasil (DOM lama dipertahankan). */
-function zvMorphRender(root: HTMLElement, html: string): boolean {
+function zvMorphRender(
+  root: HTMLElement, html: string, sigs?: ZvRegionSigs
+): boolean {
   const tpl = document.createElement("template");
   tpl.innerHTML = html;
   if (!tpl.content.firstElementChild || !root.firstElementChild) return false;
+  if (sigs) {
+    /* Stamp region lama dengan signature terakhir TERLUKIS, region
+       baru dengan signature sekarang: sama = morph lewati subpohon,
+       beda = morph bandingkan seperti biasa. */
+    if (zvLastRegionSigs) zvStampRegions(root, zvLastRegionSigs);
+    zvStampRegions(tpl.content, sigs);
+  }
   zvMorphInserted = false;
   zvMorphChildren(root, tpl.content);
   return true;
 }
+/* Morph satu region saja (patch parsial): simpul region dipertahankan,
+   isi ditambal, kolom fokus di dalamnya tidak dibuang. */
+function zvMorphRegion(oldEl: HTMLElement, html: string): HTMLElement | null {
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html.trim();
+  const newEl = tpl.content.firstElementChild as HTMLElement | null;
+  if (!newEl) return null;
+  zvMorphInserted = false;
+  zvMorphAttrs(oldEl, newEl);
+  if (!(oldEl instanceof HTMLTextAreaElement)) zvMorphChildren(oldEl, newEl);
+  return oldEl;
+}
 let zvLastScreenSig = "";
 let zvLastBgSig = "";
+
+/* ===== 1.0.65 FUNNEL: region invalidation =====
+   Akar audit AST: 426 site ketuk, 320 belum tertutup patch-dulu.
+   Penyebabnya dua funnel, bukan 320 handler: (a) renderNow membangun
+   HTML seluruh shell+modal tiap render, morph membandingkan outerHTML
+   per simpul, bindEventsInner 543 querySelector + 462 addEventListener
+   diulang tiap render; (b) callCommand invoke mengembalikan snapshot
+   penuh + finally render tanpa syarat + busy global, render ganda
+   event+finally, scheduleBackendRender 180ms menunda bukan membuang.
+   Perbaikan di funnel-nya: shell dipecah region nav/list/stage/modal/
+   toast, tiap region signature dari slice inputnya. Signature sama =
+   string region TIDAK dibangun, morph subpohon dilewati (stamp
+   data-zv-region-sig), bind region dilewati (bind scoped hanya root
+   region yang berubah). Semua signature sama = render dibuang nol
+   bangun/morph/bind: itu yang membunuh render ganda event+finally.
+   Signature = fingerprint hash slice input (bukan HTML): yang diukur
+   harness adalah bangun region yang benar-benar dilewati, limiternya
+   stringify slice, bukan klaim ms HP. */
+type ZvRegion = "nav" | "list" | "stage" | "modal" | "toast";
+type ZvRegionSigs = Record<ZvRegion, string>;
+const zvRegionCache = new Map<ZvRegion, { sig: string; html: string }>();
+const zvRegionBuilds: Record<ZvRegion, number> = { nav: 0, list: 0, stage: 0, modal: 0, toast: 0 };
+const zvRegionHits: Record<ZvRegion, number> = { nav: 0, list: 0, stage: 0, modal: 0, toast: 0 };
+let zvLastRegionSigs: ZvRegionSigs | null = null;
+let zvLastLayarSig = "";
+let zvBindScopedPasses = 0;
+let zvBindFullPasses = 0;
+let zvRenderDibuang = 0;
+
+function zvHashCampur(h: number, s: string): number {
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+/* Fingerprint slice input: JSON slice (messages/pdfPages dibuang,
+   diganti hitungan+hash isi di zvGroupSig) lalu dua hash beda benih
+   + panjang. Tabrakan dua hash 32-bit + panjang praktis nol; kalau
+   ragu region dibangun ulang, bukan basi diam-diam. */
+function zvFingerprint(value: unknown): string {
+  /* Walker satu lintasan, nol alokasi string JSON raksasa: limiter
+     signature adalah scan slice-nya sendiri (diukur harness), jadi
+     jangan dibayar dua kali (stringify + hash string hasil). */
+  let h1 = 2166136261;
+  let h2 = 424242;
+  let panjang = 0;
+  const campur = (s: string): void => {
+    panjang += s.length;
+    h1 = zvHashCampur(h1, s);
+    h2 = zvHashCampur(h2, s);
+  };
+  const jalan = (v: unknown, kunci: string, dalam: number): void => {
+    if (dalam > 14) { campur("~dalam"); return; }
+    if (kunci === "messages" && Array.isArray(v)) { campur(`msg:${v.length};`); return; }
+    if (kunci === "pdfPages" && Array.isArray(v)) { campur(`pdf:${v.length};`); return; }
+    if (kunci === "loadedBlobUrl") { campur(v ? "blob;" : "null;"); return; }
+    if (v === null || v === undefined) { campur("null;"); return; }
+    if (typeof v === "string") { campur(`s${v.length}:`); campur(v); campur(";"); return; }
+    if (typeof v === "number" || typeof v === "boolean") { campur(`${v};`); return; }
+    if (Array.isArray(v)) {
+      campur(`[${v.length}:`);
+      for (const item of v) jalan(item, "", dalam + 1);
+      campur("];");
+      return;
+    }
+    if (typeof v === "object") {
+      const entri = Object.entries(v as Record<string, unknown>);
+      campur(`{${entri.length}:`);
+      for (const [k, isi] of entri) {
+        if (isi === undefined || typeof isi === "function") continue;
+        campur(k);
+        campur("=");
+        jalan(isi, k, dalam + 1);
+      }
+      campur("};");
+      return;
+    }
+    campur(`${typeof v};`);
+  };
+  try {
+    jalan(value, "", 0);
+  } catch {
+    return `tak-terhash:${Date.now()}:${Math.random()}`;
+  }
+  return `${panjang}:${h1.toString(36)}:${h2.toString(36)}`;
+}
+function zvRegionHtml(region: ZvRegion, sig: string, build: () => string): string {
+  const ada = zvRegionCache.get(region);
+  if (ada && ada.sig === sig) {
+    zvRegionHits[region] += 1;
+    return ada.html;
+  }
+  zvRegionBuilds[region] += 1;
+  const html = build();
+  zvRegionCache.set(region, { sig, html });
+  return html;
+}
+/* Grup tanpa isi pesan penuh: meta + pesan terakhir (pratinjau daftar)
+   + hash id/status/panjang/isi pesan. Isi di-hash penuh supaya edit
+   pesan lama ukuran sama tetap ketahuan; scan char jauh lebih murah
+   dari bangun HTML+morph+bind ruangan. */
+function zvGroupSig(g: GroupChatRecord, penuh: boolean): string {
+  let h = 2166136261;
+  h = zvHashCampur(h, `${g.id}|${g.name}|${g.members.length}|${g.workflowMode ?? ""}|${g.maxRelayHops ?? ""}|${g.commander ? `${g.commander.providerId}:${g.commander.uuid}` : ""}|${g.crossMemberContext === false ? 0 : 1}|${g.sharedContext.length}|${g.sharedSkills.length}|${g.memberRoles.length}|${g.messages.length}`);
+  const msgs = penuh ? g.messages : g.messages.slice(-4);
+  for (const m of msgs) {
+    const zvStage = m.stageLabel ?? "";
+    h = zvHashCampur(h, `${m.id}|${m.role}|${m.status}|${m.senderName}|${m.error ?? ""}|${zvStage.length}:${zvStage.charCodeAt(0) || 0}|${m.media?.length ?? 0}|${m.noteActions?.length ?? 0}|${m.pendingApproval ? 1 : 0}|${m.replyToId ?? ""}|`);
+    h = zvHashCampur(h, m.content);
+  }
+  return h.toString(36);
+}
+function zvGroupsMetaSig(state: ManagerSnapshot): string {
+  return state.groupChats.map((g) => zvGroupSig(g, false)).join(",");
+}
+/* Keadaan lokal per region: perubahan lokal hanya membatalkan region
+   yang benar-benar memakainya (query cari tidak membatalkan stage,
+   busy perintah tidak membatalkan modal/nav/toast). */
+interface ZvFpBersama {
+  vpsProfiles: string; vpsRoutes: string; unread: string;
+  syncResults: string; zv023: string;
+}
+function zvLocalSig(region: ZvRegion, bersama: ZvFpBersama): string {
+  const umum = [getLanguage(), themeMode, viewMode];
+  if (region === "nav") {
+    return [...umum, mobileTab, desktopTab, modal.kind,
+      bersama.unread,
+      updateState.result ? `${updateState.result.hasUpdate}:${updateState.result.latestVersion}` : "",
+    ].join("|");
+  }
+  if (region === "list") {
+    let simpan = "";
+    try { simpan = localStorage.getItem("zevu-sync-queue") ?? ""; } catch { simpan = ""; }
+    return [...umum, mobileTab, desktopTab, mobileGroupListOpen ? 1 : 0,
+      chatPlatformFilter, mobileMessagesQuery, mobileContactQuery,
+      desktopSearchQuery, mobileQuickMenuOpen ? 1 : 0,
+      desktopQuickMenuOpen ? 1 : 0, busy ? 1 : 0,
+      optimisticSwitching ? `${optimisticSwitching.providerId}:${optimisticSwitching.uuid}` : "",
+      [...mobileCollapsedGroups].join(","), [...desktopCollapsedGroups].join(","),
+      [...desktopPinnedIds].join(","), vpsPilihan, vpsFormOpen ? 1 : 0,
+      vpsMsg, vpsBusy ? 1 : 0, zvFingerprint(vpsForm),
+      bersama.vpsProfiles, bersama.vpsRoutes,
+      bersama.unread, bersama.syncResults,
+      zvSyncRun ? `${zvSyncRunSeq}:${zvSyncRun.index}:${zvSyncRun.stage}:${zvSyncRun.stop ? 1 : 0}` : "",
+      zvSyncSummary ? `${zvSyncRunSeq}:${zvSyncSummary.text}:${zvSyncSummary.sub}` : "",
+      zvChatSweep ? `${zvChatSweep.done}/${zvChatSweep.total}` : "", simpan,
+      bersama.zv023,
+      updateState.result ? `${updateState.result.hasUpdate}:${updateState.result.latestVersion}` : "",
+    ].join("|");
+  }
+  if (region === "stage") {
+    return [...umum, mobileGroupListOpen ? 1 : 0,
+      optimisticSwitching ? `${optimisticSwitching.providerId}:${optimisticSwitching.uuid}` : "",
+      groupSending ? 1 : 0, cueDirectSending ? 1 : 0, cueStageBusy ? 1 : 0,
+      cueStageError, mobileGroupToolsOpen ? 1 : 0, directTopicsOpen ? 1 : 0,
+      [...desktopPinnedIds].join(","),
+      bersama.vpsProfiles, bersama.vpsRoutes,
+      bersama.unread, zvFingerprint(groupDrafts),
+      zvFingerprint(zvPendingGroupMsgs), zvFingerprint(zvPendingDirectMsgs),
+      bersama.syncResults,
+      groupSearchOpen ? 1 : 0, groupSearchQuery, directSearchOpen ? 1 : 0,
+      directSearchQuery, [...syncingMsgIds].join(","),
+      zvFingerprint(groupReplyToMsgId), zvFingerprint(directReplyToMsgId),
+      zvFingerprint(groupTargets), newTopicConfirmGroupId ?? "",
+      groupTargetPopoverOpen ? 1 : 0,
+      Object.entries(groupAttachedFiles).map(([k, v]) => `${k}:${v.length}`).join(","),
+      Object.entries(directAttachedFiles).map(([k, v]) => `${k}:${v.length}`).join(","),
+    ].join("|");
+  }
+  if (region === "modal") {
+    return [...umum, bersama.vpsProfiles, bersama.vpsRoutes,
+      bersama.unread, bersama.syncResults,
+      bersama.zv023, modalReturnStack.length,
+      updateState.checking ? 1 : 0, updateState.installing ? 1 : 0,
+      updateState.result ? `${updateState.result.hasUpdate}:${updateState.result.latestVersion}` : "",
+      updateState.progress ? `${updateState.progress.percent}:${updateState.progress.message}` : "",
+      updateState.error ?? "", updateState.outcomeStatus ?? "",
+      updateState.outcomeMessage ?? "",
+    ].join("|");
+  }
+  return umum.join("|");
+}
+function zvSnapshotSliceSig(state: ManagerSnapshot): string {
+  return zvFingerprint([
+    state.platform, state.providers, state.accounts, state.selectedProviderId,
+    state.activeAccount, state.switchingAccount, state.warmAccounts,
+    state.conflicts, state.externalAgents, state.cueDirectChats ?? [],
+    state.accountErrors ?? [], state.cueBrowserWaitingUuid ?? "",
+    state.harkBrowserWaitingUuid ?? "", state.dotBrowserWaitingUuid ?? "",
+  ]);
+}
+function zvRegionSigsHitung(
+  state: ManagerSnapshot, isMobile: boolean, showMobileGroupStage: boolean
+): ZvRegionSigs {
+  const slice = zvSnapshotSliceSig(state);
+  const grupMeta = zvGroupsMetaSig(state);
+  const bersama: ZvFpBersama = {
+    vpsProfiles: zvFingerprint(vpsProfiles),
+    vpsRoutes: zvFingerprint(vpsRoutes),
+    unread: zvFingerprint(unreadCountsMap),
+    syncResults: zvFingerprint(zvSyncResults),
+    zv023: zvFingerprint(zv023),
+  };
+  const fpNotes = zvFingerprint(state.notes ?? []);
+  const fpSettings = zvFingerprint(state.settings);
+  const aktifGrup = state.activeGroupId
+    ? state.groupChats.find((g) => g.id === state.activeGroupId)
+    : undefined;
+  const stageGrup = aktifGrup ? zvGroupSig(aktifGrup, true) : "";
+  /* Direct Mode Ringan: isi pesan di-hash penuh seperti grup, slice
+     umum hanya menghitung messages. */
+  const directAktif = state.activeAccount
+    ? (state.cueDirectChats ?? []).find((c) =>
+        (c.providerId ?? "cue") === state.activeAccount!.providerId &&
+        c.accountUuid === state.activeAccount!.uuid)
+    : undefined;
+  let stageDirect = "";
+  if (directAktif) {
+    let h = 2166136261;
+    h = zvHashCampur(h, `${directAktif.activeTopicId ?? ""}|${directAktif.messages.length}`);
+    for (const m of directAktif.messages) {
+      h = zvHashCampur(h, `${m.id}|${m.status}|${m.error ?? ""}|${m.media?.length ?? 0}|`);
+      h = zvHashCampur(h, m.content);
+    }
+    stageDirect = h.toString(36);
+  }
+  /* Region yang tidak tampil di layar ini signature-nya konstan:
+     perubahan latar tidak membatalkan region kosong. */
+  const navKosong = isMobile && showMobileGroupStage;
+  const listKosong = isMobile && showMobileGroupStage;
+  const stageKosong = isMobile && !showMobileGroupStage;
+  return {
+    nav: navKosong ? "nav:kosong" : zvFingerprint([isMobile, zvLocalSig("nav", bersama), slice, grupMeta,
+      state.settings.computerUse?.enabled ? 1 : 0, state.globalShortcutError ?? "",
+      zvFingerprint(state.settings.webdav ?? null)]),
+    list: listKosong ? "list:kosong" : zvFingerprint([isMobile, zvLocalSig("list", bersama), slice, grupMeta,
+      state.activeGroupId ?? "", fpNotes,
+      fpSettings]),
+    stage: stageKosong ? "stage:kosong" : zvFingerprint([isMobile, zvLocalSig("stage", bersama), slice, stageGrup, stageDirect,
+      state.activeGroupId ?? "", fpNotes,
+      fpSettings, state.conflicts.length]),
+    modal: modal.kind === "none"
+      ? "modal:none"
+      : zvFingerprint([modal, shouldAnimateModal ? 1 : 0, zvLocalSig("modal", bersama), slice, grupMeta,
+          state.activeGroupId ?? "", fpNotes,
+          zvFingerprint(state.promptTemplates ?? []),
+          zvFingerprint(state.proxyPools ?? []), fpSettings,
+          state.globalShortcutActive ? 1 : 0, state.globalShortcutError ?? "",
+          state.protocolCaptureEnabled ? 1 : 0,
+          zvFingerprint(state.selfHostedSyncStatus ?? null)]),
+    toast: zvFingerprint([isMobile, getLanguage(), state.notice ?? "",
+      downloadToast, desktopControlProgress]),
+  };
+}
+const ZV_REGION_SELECTORS: Record<ZvRegion, string> = {
+  nav: ".mobile-bottom-nav, .wx-rail",
+  list: ".mobile-im-body, .middle-column",
+  stage: "main.group-chat-stage, main.wx-stage, main.right-placeholder",
+  modal: ".inline-modal",
+  toast: "#wx-top-toast",
+};
+function zvStampRegions(scope: ParentNode, sigs: ZvRegionSigs): void {
+  (Object.keys(ZV_REGION_SELECTORS) as ZvRegion[]).forEach((region) => {
+    scope.querySelector<HTMLElement>(ZV_REGION_SELECTORS[region])
+      ?.setAttribute("data-zv-region-sig", `${region}:${sigs[region]}`);
+  });
+}
+/* Bind scoped: wilayah yang DOM-nya tidak berubah tidak di-query/bind
+   ulang. bindEventsInner tetap satu sumber handler, tapi selama pass
+   ini document.querySelector(All) hanya mencari di root region yang
+   berubah (selector bind tidak ada yang berleluhur shell, dicek grep).
+   Listener simpul lama tetap hidup + dijaga zvGuardedBind. */
+function zvBindRegions(
+  roots: HTMLElement[], state: ManagerSnapshot, provider: ProviderInfo
+): void {
+  if (!roots.length) return;
+  zvBindScopedPasses += 1;
+  const doc = document as unknown as {
+    querySelector: typeof document.querySelector;
+    querySelectorAll: typeof document.querySelectorAll;
+  };
+  const asliQ = doc.querySelector;
+  const asliQa = doc.querySelectorAll;
+  const diScope = (sel: string): Element[] => {
+    const hasil: Element[] = [];
+    for (const root of roots) {
+      if (!root.isConnected) continue;
+      try { if (root.matches(sel)) hasil.push(root); } catch { /* selector aneh */ }
+      root.querySelectorAll(sel).forEach((el) => hasil.push(el));
+    }
+    return hasil;
+  };
+  doc.querySelector = ((sel: string) => diScope(sel)[0] ?? null) as typeof document.querySelector;
+  doc.querySelectorAll = ((sel: string) => diScope(sel)) as unknown as typeof document.querySelectorAll;
+  try {
+    bindEvents(state, provider);
+  } finally {
+    doc.querySelector = asliQ;
+    doc.querySelectorAll = asliQa;
+  }
+}
 /* Alat ukur frame QC 0.2.5 dicabut total (QC HP 0.3.1): baris
    "Frame" di Setting, perekam rAF tiap ketukan, dan sisa catatannya. */
 try { localStorage.removeItem("zv-frame-log"); } catch { /* abaikan */ }
@@ -6360,14 +6824,13 @@ function zvClipFlip(box: HTMLElement, delta: number, opening: boolean,
     // tertahan jari yang sedang menempel, fill animasi menahan
     // kotak tertutup sampai DOM-nya diganti.
     if (done) zvUrgent(done);
-    // Hanya jari yang masih menempel yang bisa menahan render
-    // mendesak. Bendera antre saja tidak cukup: ia bisa tertinggal
-    // hidup (render latar ditahan kolom modal yang fokus), dan gaya
-    // animasi yang tidak dilepas membuat picker berikutnya melompat
-    // seketika (ketemu di harness QC 0.2.6).
-    if (box.isConnected && pointerActive && pendingRenderAfterPointer) {
+    // Render akhir masih antre (modal menutup/scroll belum diam):
+    // fill animasi menahan kotak tertutup sampai DOM diganti, gaya
+    // animasi baru dilepas sesudahnya. Bendera antre yang tertinggal
+    // hidup dibersihkan render berikutnya yang jalan (pending=false).
+    if (box.isConnected && pendingRenderAfterPointer) {
       const cek = () => {
-        if (!box.isConnected || !pointerActive) cleanup();
+        if (!box.isConnected || !pendingRenderAfterPointer) cleanup();
         else window.setTimeout(cek, 200);
       };
       window.setTimeout(cek, 200);
@@ -6440,52 +6903,9 @@ function zevuPrepareModalIn(root: ParentNode): void {
 async function zevuAnimateModalClose(): Promise<void> {
   (document.activeElement as HTMLElement | null)?.blur?.();
 }
-function zevuRowKey(el: HTMLElement): string | null {
-  if (el.dataset.switchUuid) return `acc:${el.dataset.providerId ?? ""}:${el.dataset.switchUuid}`;
-  if (el.dataset.selectGroupId) return `grp:${el.dataset.selectGroupId}`;
-  if (el.dataset.mobileExtChatId) return `ext:${el.dataset.mobileExtChatId}`;
-  return null;
-}
-const ZEVU_ROW_SELECTOR =
-  ".wx-mob-chat-row[data-switch-uuid], .wx-mob-chat-row[data-select-group-id], .wx-mob-chat-row[data-mobile-ext-chat-id], .account-row[data-switch-uuid]";
-function captureZevuRowRects(root: ParentNode): Map<string, number> {
-  const map = new Map<string, number>();
-  root.querySelectorAll<HTMLElement>(ZEVU_ROW_SELECTOR).forEach((el) => {
-    const key = zevuRowKey(el);
-    if (key && !map.has(key)) map.set(key, el.getBoundingClientRect().top);
-  });
-  return map;
-}
-function playZevuRowMotion(root: ParentNode, before: Map<string, number>, enterStagger: boolean): void {
-  if (zevuReducedMotion() || before.size === 0 && !enterStagger) return;
-  const rows = Array.from(root.querySelectorAll<HTMLElement>(ZEVU_ROW_SELECTOR));
-  let enterIdx = 0;
-  rows.forEach((el) => {
-    const key = zevuRowKey(el);
-    const oldTop = key ? before.get(key) : undefined;
-    if (oldTop === undefined) {
-      if (enterStagger && enterIdx < 8) {
-        el.style.animationDelay = `${enterIdx * 28}ms`;
-        el.classList.add("zevu-row-in");
-        el.addEventListener("animationend", () => {
-          el.classList.remove("zevu-row-in");
-          el.style.animationDelay = "";
-        }, { once: true });
-      }
-      enterIdx += 1;
-      return;
-    }
-    const dy = (oldTop - el.getBoundingClientRect().top) / zevuZoomFactor();
-    if (Math.abs(dy) < 2) return;
-    el.style.willChange = "transform";
-    el.style.zIndex = "2";
-    const a = el.animate(
-      [{ transform: `translate3d(0,${dy}px,0)` }, { transform: "translate3d(0,0,0)" }],
-      { duration: 420, easing: ZEVU_IN }
-    );
-    zevuFinish(a, () => { el.style.willChange = ""; el.style.zIndex = ""; });
-  });
-}
+/* 1.0.65: FLIP baris ganti filter DIBUANG — sudah mati sejak QC 19 Des (void),
+   tapi capture rect 100 baris tetap dibayar tiap ganti filter.
+   flipZevuSiblings di bawah tetap: itu drag-reorder hidup. */
 function flipZevuSiblings(siblings: HTMLElement[], before: Map<HTMLElement, number>): void {
   if (zevuReducedMotion()) return;
   siblings.forEach((el) => {
@@ -7211,7 +7631,7 @@ function renderDesktopNoticeToast(state: ManagerSnapshot): string {
     <div id="wx-top-toast" class="wx-top-toast${animateCls} ${isErr ? "is-error" : "is-info"}" role="status" aria-live="polite">
       <span class="wx-top-toast-dot" aria-hidden="true"></span>
       <span class="wx-top-toast-text" title="${escapeHtml(text)}">${escapeHtml(text)}</span>
-      <button id="dismiss-notice-btn" class="wx-top-toast-close" type="button" title="${tHtml("dismiss_notice")}" aria-label="${tHtml("dismiss_notice")}">×</button>
+      <button id="dismiss-notice-btn" data-zv-action="dismiss-notice" class="wx-top-toast-close" type="button" title="${tHtml("dismiss_notice")}" aria-label="${tHtml("dismiss_notice")}">×</button>
     </div>
   `;
 }
@@ -7234,6 +7654,55 @@ function scheduleDownloadToastDismiss(): void {
   clearDownloadToastTimer();
   if (!downloadToast || downloadToast.status === "started") return;
   downloadToastTimer = window.setTimeout(() => dismissDownloadToastNow(), 12000);
+}
+
+/* 1.0.65 funnel delegasi root data-action: kelas aman toast (tutup
+   notice, tutup/buka unduhan, stop kontrol desktop) satu listener di
+   document, nol bind ulang tiap render/patch toast. Perilaku persis
+   handler lama di bindEventsInner yang dicabut. Hover jeda timer
+   tetap per simpul toast baru saja (zvBindToastHover), bukan shell. */
+document.addEventListener("click", (ev) => {
+  const el = (ev.target as HTMLElement | null)?.closest<HTMLElement>("[data-zv-action]");
+  if (!el) return;
+  const aksi = el.dataset.zvAction;
+  if (aksi === "dismiss-notice") {
+    dismissDesktopNoticeNow();
+  } else if (aksi === "download-close") {
+    clearDownloadToastTimer();
+    dismissDownloadToastNow();
+  } else if (aksi === "desktop-control-stop") {
+    void invoke("stop_desktop_control").catch(() => {});
+  } else if (aksi === "download-reveal") {
+    const downloadId = el.dataset.downloadId ? Number(el.dataset.downloadId) : NaN;
+    if (!Number.isFinite(downloadId)) return;
+    void invoke<void>("reveal_downloaded_file", { downloadId }).catch((err) => {
+      if (snapshot) {
+        snapshot = { ...snapshot, notice: zvHumanError(err) };
+        rerenderPreservingScroll();
+      }
+    });
+  }
+});
+function zvBindToastHover(scope: ParentNode): void {
+  const top = scope.querySelector<HTMLElement>("#wx-top-toast");
+  if (top && !top.dataset.zvToastBound) {
+    top.dataset.zvToastBound = "1";
+    top.addEventListener("mouseenter", () => {
+      desktopNoticeHovering = true;
+      clearDesktopNoticeTimer();
+    });
+    top.addEventListener("mouseleave", () => {
+      desktopNoticeHovering = false;
+      const cur = snapshot?.notice?.trim();
+      if (cur) scheduleDesktopNoticeDismiss(cur);
+    });
+  }
+  const dl = scope.querySelector<HTMLElement>("#download-toast");
+  if (dl && !dl.dataset.zvToastBound) {
+    dl.dataset.zvToastBound = "1";
+    dl.addEventListener("mouseenter", () => clearDownloadToastTimer());
+    dl.addEventListener("mouseleave", () => scheduleDownloadToastDismiss());
+  }
 }
 
 const updateState: {
@@ -8046,14 +8515,14 @@ function renderChatPlatformFilterBar(state: ManagerSnapshot, variant: "desktop" 
   `;
 }
 
-function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
+function renderDesktopChatsTab(state: ManagerSnapshot, query: string, filterOverride?: string): string {
   const providerMap = new Map(state.providers.map((p) => [p.id, p]));
   const directChatMap = new Map<string, CueDirectChatRecord>();
   for (const dc of state.cueDirectChats ?? []) {
     directChatMap.set(`${dc.providerId ?? "cue"}:${dc.accountUuid}`, dc);
   }
   const q = query.trim().toLowerCase();
-  const effectiveFilter = resolveEffectiveChatFilter(buildChatPlatformFilterPills(state));
+  const effectiveFilter = filterOverride ?? resolveEffectiveChatFilter(buildChatPlatformFilterPills(state));
 
   type ChatEntry = {
     id: string;
@@ -9522,16 +9991,21 @@ function zvTampilEditorFoto(nama: string, simpan: (data: string) => boolean, img
    tetap; menutup tetap langsung hilang (kelas ini cuma state
    tertekan, bukan animasi tutup). Dibersihkan pointerup/
    cancel/keluar elemen/geser jauh (scroll/drag)/blur. */
+/* 1.0.65: baris daftar TIDAK dapat .zv-pressed lagi (scale .97 +
+   opacity di 100 baris = layer + ghost saat scroll Dashboard);
+   feedback baris cukup :active CSS yang sudah ada. Tombol di dalam
+   baris tetap dapat pressed. */
+const ZV_ROW_SELECTOR =
+  ".wx-mob-chat-row, .account-row, .group-row, .wx-chat-row, " +
+  ".wx-contact-row, .qq-group-item, .zv-pick, .zv-sheet-row, " +
+  "[data-switch-uuid], [data-select-group-id], [data-mobile-ext-chat-id], " +
+  "[data-desktop-ext-id], [data-jump-hit-group], [data-jump-hit-provider]";
 const ZV_PRESSED_SELECTOR =
   "button, a[href], summary, label, select, " +
   "input[type='checkbox'], input[type='radio'], input[type='range'], " +
   "[role='button'], [role='tab'], [role='menuitem'], [role='option'], " +
   "[role='switch'], [role='checkbox'], [role='radio'], " +
-  ".wx-mob-chat-row, .account-row, .group-row, .wx-chat-row, " +
-  ".wx-contact-row, .qq-group-item, .zv-pick, .zv-sheet-row, " +
-  "[data-switch-uuid], [data-select-group-id], [data-mobile-ext-chat-id], " +
-  "[data-desktop-ext-id], [data-jump-provider], [data-jump-hit-group], " +
-  "[data-jump-hit-provider], [class*='-chip'], [class*='-tab-btn'], " +
+  "[data-jump-provider], [class*='-chip'], [class*='-tab-btn'], " +
   "[class*='-nav-item'], [class*='-menu-item'], [class*='-list-item']";
 const zvPressedByPointer = new Map<number, { el: HTMLElement; x: number; y: number }>();
 function zvPressedTarget(t: HTMLElement | null): HTMLElement | null {
@@ -9540,7 +10014,12 @@ function zvPressedTarget(t: HTMLElement | null): HTMLElement | null {
   const ketik = t.closest("textarea, input:not([type='checkbox']):not([type='radio']):not([type='range']), [contenteditable='true']");
   if (ketik) return null;
   const el = t.closest<HTMLElement>(ZV_PRESSED_SELECTOR);
-  if (el) return (el as HTMLButtonElement).disabled ? null : el;
+  if (el) {
+    // Baris daftar sendiri bukan target pressed; tombol di dalamnya iya.
+    if (el.matches(ZV_ROW_SELECTOR)) return null;
+    return (el as HTMLButtonElement).disabled ? null : el;
+  }
+  if (t.closest(ZV_ROW_SELECTOR)) return null;
   // Cadangan universal: elemen cursor:pointer lain (div/span
   // ber-handler tanpa kelas dikenal, termasuk yang dipancing/
   // semi-sembunyi) tetap dapat feedback, asal bukan permukaan
@@ -10821,6 +11300,36 @@ async function setModal(
 
 let navSwitchGen = 0;
 
+/* 1.0.65 funnel callCommand: busy global dibuang jadi pending
+   per-entitas. Dulu satu perintah jalan = semua perintah lain diam-
+   diam return false (toggle Mode Ringan salah satu korbannya, sudah
+   keluar jalur ini). Sekarang yang ditahan hanya perintah sama ke
+   entitas sama; entitas lain jalan paralel. Snapshot penuh tetap dari
+   Rust (kontrak tidak diubah), tapi snapshot basi (seq lebih tua dari
+   yang sudah diterapkan, balasan paralel datang terbalik) dibuang dan
+   finally-nya tidak render: event+finally satu patch. `busy` tinggal
+   cermin pending untuk pembaca lama (drag/sync), bukan gerbang. */
+const zvPendingCommands = new Map<string, number>();
+let zvCommandSeq = 0;
+let zvSnapshotAppliedSeq = 0;
+function zvCommandEntityKey(cmd: string, args: Record<string, unknown>): string {
+  const ambil = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : "");
+  const entitas =
+    ambil("uuid") || ambil("groupId") || ambil("msgId") || ambil("id") ||
+    ambil("noteId") || ambil("providerId") || ambil("poolId") || "global";
+  return `${cmd}:${entitas}`;
+}
+function zvPendingMulai(key: string): boolean {
+  if (zvPendingCommands.has(key)) return false;
+  zvPendingCommands.set(key, Date.now());
+  busy = zvPendingCommands.size > 0;
+  return true;
+}
+function zvPendingSelesai(key: string): void {
+  zvPendingCommands.delete(key);
+  busy = zvPendingCommands.size > 0;
+}
+
 async function callCommand(
   cmd: string,
   args: Record<string, unknown> = {},
@@ -10894,6 +11403,7 @@ async function callCommand(
     try {
       const nextSnap = await invoke<ManagerSnapshot>(cmd, args);
       if (myGen !== navSwitchGen) return true;
+      zvSnapshotAppliedSeq = Math.max(zvSnapshotAppliedSeq, ++zvCommandSeq);
       snapshot = nextSnap;
       syncViewModeFromSnapshot(snapshot);
       return true;
@@ -10912,22 +11422,33 @@ async function callCommand(
   }
   if (isGroupSendCmd) {
     saveScrollPosition();
+    const seqKirim = ++zvCommandSeq;
+    let diterapkan = false;
     try {
-      snapshot = await invoke<ManagerSnapshot>(cmd, args);
-      syncViewModeFromSnapshot(snapshot);
+      const nextSnap = await invoke<ManagerSnapshot>(cmd, args);
+      if (seqKirim >= zvSnapshotAppliedSeq) {
+        zvSnapshotAppliedSeq = seqKirim;
+        snapshot = nextSnap;
+        syncViewModeFromSnapshot(snapshot);
+        diterapkan = true;
+      }
       return true;
     } catch (err) {
       if (snapshot) {
         snapshot = { ...snapshot, notice: zvHumanError(err) };
+        diterapkan = true;
       }
       return false;
     } finally {
-      render();
-      restoreScrollPosition();
+      if (diterapkan) {
+        render();
+        restoreScrollPosition();
+      }
     }
   }
-  if (busy) return false;
-  busy = true;
+  const pendingKey = zvCommandEntityKey(cmd, args);
+  if (!zvPendingMulai(pendingKey)) return false;
+  const seqPerintah = ++zvCommandSeq;
   saveScrollPosition();
   if (optimisticTarget) {
     optimisticSwitching = optimisticTarget;
@@ -10938,9 +11459,15 @@ async function callCommand(
     restoreScrollPosition();
   }
   let commandOk = false;
+  let diterapkan = false;
   try {
-    snapshot = await invoke<ManagerSnapshot>(cmd, args);
-    syncViewModeFromSnapshot(snapshot);
+    const nextSnap = await invoke<ManagerSnapshot>(cmd, args);
+    if (seqPerintah >= zvSnapshotAppliedSeq) {
+      zvSnapshotAppliedSeq = seqPerintah;
+      snapshot = nextSnap;
+      syncViewModeFromSnapshot(snapshot);
+      diterapkan = true;
+    }
     commandOk = true;
     return true;
   } catch (err) {
@@ -10957,19 +11484,24 @@ async function callCommand(
       (cmd === "update_app_settings" && modal.kind === "settings")
     ) {
       modal.error = zvHumanError(err);
+      diterapkan = true;
     } else if (snapshot) {
       snapshot = { ...snapshot, notice: zvHumanError(err) };
+      diterapkan = true;
     }
     return false;
   } finally {
-    optimisticSwitching = null;
-    busy = false;
+    if (!optimisticTarget || optimisticSwitching === optimisticTarget) {
+      optimisticSwitching = null;
+    }
+    zvPendingSelesai(pendingKey);
     // Sukses dari modal tambah akun/Room Chat/pengetahuan: jangan render
     // sekali lagi di belakang modal (sumber kedip) — handler menutup modal
     // dengan animasi lalu render sekali dengan tampilan baru.
     const suppressRender =
-      commandOk &&
-      (modal.kind === "add" || modal.kind === "group" || modal.kind === "group-knowledge");
+      !diterapkan ||
+      (commandOk &&
+        (modal.kind === "add" || modal.kind === "group" || modal.kind === "group-knowledge"));
     if (!suppressRender) {
       render();
       restoreScrollPosition();
@@ -13920,10 +14452,12 @@ function renderMobileQuickMenu(state: ManagerSnapshot): string {
   `;
 }
 
-function renderMobileMessagesTab(state: ManagerSnapshot): string {
-  const conflictsHtml = renderConflictsHtml(state);
+/* 1.0.65: HTML daftar chat per filter dibangun terpisah dari shell
+   (header/cari/pil) supaya ganti filter cukup mengganti .im-chat-list
+   dari cache, nol render shell penuh. Filter Semua/RoomChat/provider
+   memakai pembangun yang sama persis dengan render biasa. */
+function zvMobileChatListHtml(state: ManagerSnapshot, effectiveFilter: string): string {
   const q = mobileMessagesQuery.trim().toLowerCase();
-  const effectiveFilter = resolveEffectiveChatFilter(buildChatPlatformFilterPills(state));
   const providerMap = new Map(state.providers.map((p) => [p.id, p]));
   const directChatMap = new Map(
     (state.cueDirectChats ?? []).map((c) => [`${c.providerId ?? "cue"}:${c.accountUuid}`, c])
@@ -14191,7 +14725,13 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
         </div>
       `
       : `<div class="im-chat-list wx-mob-chat-list">${entries.map((e) => e.html).join("")}${mobHitsHtml}</div>`;
+  return bodyHtml;
+}
 
+function renderMobileMessagesTab(state: ManagerSnapshot): string {
+  const conflictsHtml = renderConflictsHtml(state);
+  const effectiveFilter = resolveEffectiveChatFilter(buildChatPlatformFilterPills(state));
+  const bodyHtml = zvMobileChatListHtml(state, effectiveFilter);
   return `
     <div class="mobile-im-header wx-mob-header">
       <div class="mobile-im-title">Zevu</div>
@@ -14555,8 +15095,8 @@ function renderDownloadToast(): string {
   return `
     <div id="download-toast" class="download-toast ${isFail ? "error" : isDone ? "success" : ""}" role="status" aria-live="polite">
       <span class="download-toast-text" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
-      ${isDone ? `<button id="download-reveal-btn" class="download-toast-action" data-download-id="${downloadToast.id}" type="button">${tHtml("show_in_folder")}</button>` : ""}
-      <button id="download-close-btn" class="download-toast-close" type="button" aria-label="${tHtml("dismiss_download_notice")}">✕</button>
+      ${isDone ? `<button id="download-reveal-btn" data-zv-action="download-reveal" class="download-toast-action" data-download-id="${downloadToast.id}" type="button">${tHtml("show_in_folder")}</button>` : ""}
+      <button id="download-close-btn" data-zv-action="download-close" class="download-toast-close" type="button" aria-label="${tHtml("dismiss_download_notice")}">✕</button>
     </div>
   `;
 }
@@ -14577,7 +15117,7 @@ function renderDesktopControlFloatingBar(): string {
     <div id="desktop-control-bar" class="desktop-control-bar" role="status" aria-live="polite">
       <span class="desktop-control-dot" aria-hidden="true"></span>
       <span class="desktop-control-text" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
-      <button id="desktop-control-stop-btn" class="desktop-control-stop-btn" type="button">${tHtml("stop_cmd_ctrl_shift_esc")}</button>
+      <button id="desktop-control-stop-btn" data-zv-action="desktop-control-stop" class="desktop-control-stop-btn" type="button">${tHtml("stop_cmd_ctrl_shift_esc")}</button>
     </div>
   `;
 }
@@ -17341,7 +17881,8 @@ function render(): void {
     pendingRenderAfterPointer = true;
     return;
   }
-  if (pointerActive) {
+  if (zvScrollJalan && !zvUrgentRenders) {
+    // Render latar menunggu scroll diam; ketukan Owner lewat.
     pendingRenderAfterPointer = true;
     return;
   }
@@ -17396,6 +17937,13 @@ document.addEventListener("focusout", () => {
     render();
   }, 120);
 });
+/* 1.0.65 funnel: jadwal render backend digabung di sumber (burst
+   event = satu timer), dan render apa pun yang sudah melukis snapshot
+   terbaru membatalkan timer ini (zvCancelBackendRender di renderNow)
+   supaya event+finally tidak melukis dua kali. Sisa timer yang lolos
+   dibuang signature region di renderNow. Jeda 180ms dipertahankan
+   sebagai peredam burst streaming, bukan penunda render ketukan:
+   ketukan Owner selalu render mendesak sinkron. */
 function scheduleBackendRender(): void {
   if (zvModalFieldFocused()) { zvPendingModalRender = true; return; }
   if (backendRenderTimer !== null) return;
@@ -17405,7 +17953,77 @@ function scheduleBackendRender(): void {
     render();
   }, 180);
 }
+function zvCancelBackendRender(): void {
+  if (backendRenderTimer !== null) {
+    window.clearTimeout(backendRenderTimer);
+    backendRenderTimer = null;
+  }
+}
 
+
+/* Region list: mobile = badan tab (header+cari+pil+daftar) satu root
+   .mobile-im-body, desktop = kolom tengah. Stage mobile: list kosong.
+   Kelas animasi kapsul sekali-jalan dibuang dari cache supaya tidak
+   replay saat HTML cache dipakai lagi; jembatan tinggi di ekor render. */
+function zvListRegionHtml(
+  state: ManagerSnapshot, provider: ProviderInfo, isMobile: boolean,
+  showMobileGroupStage: boolean, sigs: ZvRegionSigs
+): string {
+  if (isMobile && showMobileGroupStage) return "";
+  return zvRegionHtml("list", sigs.list, () => {
+    if (!isMobile) return renderDesktopMiddleColumn(state, provider);
+    const body =
+      mobileTab === "messages"
+        ? renderMobileMessagesTab(state)
+        : mobileTab === "me"
+          ? renderMobileMeTab(state)
+          : mobileTab === "vps"
+            ? renderMobileVpsTab()
+            : renderMobileContactsTab(state);
+    return `<div class="mobile-im-body">${body}</div>`.replace(" zv-anim", "");
+  });
+}
+/* Region nav: mobile = nav bawah, desktop = rail kiri (+resizer). */
+function zvNavRegionHtml(
+  state: ManagerSnapshot, isMobile: boolean, sigs: ZvRegionSigs
+): string {
+  return zvRegionHtml("nav", sigs.nav, () => {
+    if (!isMobile) return renderDesktopLeftRail(state);
+    const anyGroupNeedsAuth = state.groupChats.some(groupHasNeedsAuth);
+    const unreadTotal = totalUnreadCount();
+    const hasAppUpdate = Boolean(updateState.result?.hasUpdate);
+    return `
+          <nav class="mobile-bottom-nav" aria-label="${tHtml("main_navigation")}">
+            <button class="mobile-nav-item ${mobileTab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
+              <span class="mobile-nav-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>${""}${unreadTotal > 0 ? renderUnreadBadgeHtml(unreadTotal, "wx-unread-badge mobile-nav-badge") : anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
+              <span class="mobile-nav-label">Dashboard</span>
+            </button>
+            <button class="mobile-nav-item ${mobileTab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
+              <span class="mobile-nav-icon">${ICON_USER_PLUS}</span>
+              <span class="mobile-nav-label">Account</span>
+            </button>
+            <button class="mobile-nav-item ${mobileTab === "vps" ? "active" : ""}" data-mobile-tab="vps" type="button">
+              <span class="mobile-nav-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M6.5 7.5h.01M6.5 16.5h.01"/></svg></span>
+              <span class="mobile-nav-label">VPS</span>
+            </button>
+            <button class="mobile-nav-item ${mobileTab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
+              <span class="mobile-nav-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>${""}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
+              <span class="mobile-nav-label">Setting</span>
+            </button>
+          </nav>`;
+  });
+}
+/* Region stage: mobile grup / desktop stage. Mobile daftar: kosong. */
+function zvStageRegionHtml(
+  state: ManagerSnapshot, provider: ProviderInfo, isMobile: boolean,
+  showMobileGroupStage: boolean, isGroupsView: boolean, sigs: ZvRegionSigs
+): string {
+  if (isMobile && !showMobileGroupStage) return "";
+  return zvRegionHtml("stage", sigs.stage, () =>
+    isMobile
+      ? renderGroupRightStage(state)
+      : renderDesktopStageArea(state, provider, isGroupsView));
+}
 
 function renderNow(): void {
   const root = document.querySelector<HTMLElement>("#app");
@@ -17442,12 +18060,48 @@ function renderNow(): void {
 
   const provider = currentProvider(snapshot);
   const isMobile = isMobilePlatform(snapshot.platform);
-  const modalHtml = renderModal(snapshot, provider);
+  const isGroupsView = viewMode === "groups";
+  const showMobileGroupStage =
+    isMobile &&
+    isGroupsView &&
+    !mobileGroupListOpen &&
+    Boolean(snapshot.activeGroupId && snapshot.groupChats.some((g) => g.id === snapshot!.activeGroupId));
+  syncDesktopNoticeAutoDismiss(snapshot);
+  /* 1.0.65 funnel region: signature dulu, bangun belakangan.
+     Region signature sama string-nya tidak dibangun sama sekali. */
+  const zvSigs = zvRegionSigsHitung(snapshot, isMobile, showMobileGroupStage);
+  const zvBerubah = (Object.keys(zvSigs) as ZvRegion[]).filter(
+    (r) => !zvLastRegionSigs || zvLastRegionSigs[r] !== zvSigs[r]
+  );
+  const modalHtml = zvRegionHtml("modal", zvSigs.modal, () =>
+    renderModal(snapshot!, provider));
   const modalHtmlKey = modalHtml.replace("inline-modal animate-in", "inline-modal");
+  const toastHtml = zvRegionHtml("toast", zvSigs.toast, () =>
+    `${isMobile ? "" : renderDesktopControlFloatingBar()}${renderDesktopNoticeToast(snapshot!)}${renderDownloadToast()}`
+      .replace(" zevu-toast-in", ""));
   const noticeTextNow = snapshot.notice?.trim() || null;
   const downloadKeyNow = downloadToast
     ? `${downloadToast.id}:${downloadToast.status}`
     : "";
+  const zvScreenSig = `${isMobile}|${mobileTab}|${modal.kind}|${showMobileGroupStage}|${viewMode}|${snapshot.activeGroupId ?? ""}|${modal.kind === "settings" ? modal.tab : ""}|${modal.kind === "cue-auth" ? modal.uuid : ""}`;
+  /* Layar tanpa modal: buka/tutup/ganti tab modal tetap patch region,
+     bukan bongkar shell (jalur modal-saja 1.0.63 dipertahankan). */
+  const zvLayarSig = `${isMobile}|${mobileTab}|${showMobileGroupStage}|${viewMode}|${snapshot.activeGroupId ?? ""}`;
+  const zvBgSig = `${isMobile}|${mobileTab}|${viewMode}|${snapshot.activeGroupId ?? ""}|${mobileGroupListOpen}|${snapshot.activeAccount?.providerId ?? ""}:${snapshot.activeAccount?.uuid ?? ""}|${chatPlatformFilter}`;
+  /* Semua region sama = render ganda (event+finally, timer backend
+     sesudah finally) dibuang di funnel: nol bangun shell, nol morph,
+     nol bind. Ini pengganti render tanpa syarat di finally. */
+  if (
+    zvLastRegionSigs && zvBerubah.length === 0 && !shouldAnimateModal &&
+    root.firstElementChild
+  ) {
+    zvRenderDibuang += 1;
+    zvCancelBackendRender();
+    lastRenderedMobileTab = mobileTab;
+    lastRenderedChatFilter = chatPlatformFilter;
+    zvLepasSplash();
+    return;
+  }
   /* Modal terbuka dan isi modal tidak berubah: perubahan latar
      (snapshot backend, kuota, presence) TIDAK membongkar DOM.
      Ini membunuh kedip/ghost modal sekaligus menghemat render penuh
@@ -17457,123 +18111,198 @@ function renderNow(): void {
     modal.kind !== "none" &&
     sameModal &&
     !shouldAnimateModal &&
-    modalHtmlKey === lastRenderedModalHtml &&
-    noticeTextNow === lastRenderedNoticeText &&
-    downloadKeyNow === lastRenderedDownloadKey &&
+    !zvBerubah.includes("modal") &&
+    !zvBerubah.includes("toast") &&
     root.querySelector(".inline-modal")
   ) {
+    zvCancelBackendRender();
     return;
   }
-  /* 1.0.63 QC Owner: SEMUA ketukan lemot, target rata 10 ms. Akar:
-     buka/ganti tab/tutup modal membangun ulang seluruh ruangan
-     (19 anggota + riwayat panjang) + bind semua listener, padahal
-     latarnya tidak berubah. Jalur modal-saja: latar sama = hanya
-     simpul modal yang diganti/disisipkan/dibuang, ruangan di
-     belakang tidak disentuh sama sekali. Animasi membuka tetap
-     (kelas animate-in + zevuPrepareModalIn), menutup langsung
-     hilang. Bind dijaga zvGuardedBind: simpul lama dilewati,
-     simpul modal baru yang di-bind. */
-  const zvBgSig = `${isMobile}|${mobileTab}|${viewMode}|${snapshot.activeGroupId ?? ""}|${mobileGroupListOpen}|${snapshot.activeAccount?.providerId ?? ""}:${snapshot.activeAccount?.uuid ?? ""}|${chatPlatformFilter}`;
+  /* 1.0.63 Jalur modal-saja, 1.0.65 digeneralisasi jadi patch region:
+     latar/stage sama = hanya region berubah (modal/toast/list/nav)
+     yang ditambal, ruangan di belakang tidak disentuh sama sekali.
+     Animasi membuka tetap (kelas animate-in + zevuPrepareModalIn),
+     menutup langsung hilang. Bind scoped hanya root region berubah;
+     wilayah DOM tidak berubah tidak di-query/bind ulang. Modal
+     terbuka: latar (list/nav) tetap ditahan seperti dulu, hanya
+     modal+toast dilukis, signature latar dibiarkan basi supaya
+     dilukis saat modal tutup. */
+  const zvModalTerbuka = modal.kind !== "none" || lastRenderedModalKind !== "none";
+  const zvPatchRegions = zvBerubah.filter((r) =>
+    r === "modal" || r === "toast" || !zvModalTerbuka);
   if (
-    zvBgSig === zvLastBgSig &&
+    zvLastRegionSigs &&
     root.firstElementChild &&
-    noticeTextNow === lastRenderedNoticeText &&
-    downloadKeyNow === lastRenderedDownloadKey &&
-    (modal.kind !== lastRenderedModalKind || modalHtmlKey !== lastRenderedModalHtml)
+    zvLayarSig === zvLastLayarSig &&
+    zvPatchRegions.length > 0 &&
+    (zvBgSig === zvLastBgSig || zvPatchRegions.length > 0)
   ) {
     const shell = root.firstElementChild as HTMLElement;
-    const oldModal = shell.querySelector<HTMLElement>(":scope > .inline-modal");
-    if (modalHtml) {
-      const tpl = document.createElement("template");
-      tpl.innerHTML = modalHtml.trim();
-      const newModal = tpl.content.firstElementChild as HTMLElement | null;
-      if (newModal) {
-        if (oldModal) oldModal.replaceWith(newModal);
-        else shell.appendChild(newModal);
+    const zvBarBeforePatch = Array.from(root.querySelectorAll<HTMLElement>(".quota-bar-fill"))
+      .map((e) => e.style.width);
+    const zvCapOldPatch = root.querySelector<HTMLElement>(".zv-capsule");
+    const zvCapBeforePatch = zvCapOldPatch ? {
+      pct: Number(zvCapOldPatch.dataset.zvPct ?? "NaN"),
+    } : null;
+    const bindRoots: HTMLElement[] = [];
+    let patchOk = true;
+    for (const region of zvPatchRegions) {
+      if (region === "modal") {
+        const oldModal = shell.querySelector<HTMLElement>(":scope > .inline-modal");
+        if (modalHtml) {
+          const tpl = document.createElement("template");
+          tpl.innerHTML = modalHtml.trim();
+          const newModal = tpl.content.firstElementChild as HTMLElement | null;
+          if (!newModal) { patchOk = false; break; }
+          if (oldModal) oldModal.replaceWith(newModal);
+          else shell.appendChild(newModal);
+          bindRoots.push(newModal);
+        } else if (oldModal) {
+          oldModal.remove();
+        }
+      } else if (region === "toast") {
+        shell.querySelectorAll("#wx-top-toast, #download-toast, #desktop-control-bar")
+          .forEach((el) => el.remove());
+        if (toastHtml.trim()) {
+          const tpl = document.createElement("template");
+          tpl.innerHTML = toastHtml.trim();
+          const modalNode = shell.querySelector(":scope > .inline-modal");
+          Array.from(tpl.content.childNodes).forEach((node) => {
+            if (modalNode) shell.insertBefore(node, modalNode);
+            else shell.appendChild(node);
+          });
+        }
+        if (!zevuReducedMotion() && noticeTextNow && noticeTextNow !== lastRenderedNoticeText) {
+          root.querySelector<HTMLElement>("#wx-top-toast")?.classList.add("zevu-toast-in");
+        }
+        if (!zevuReducedMotion() && downloadKeyNow && downloadKeyNow !== prevDownloadToastKey) {
+          root.querySelector<HTMLElement>(".download-toast")?.classList.add("zevu-toast-in");
+        }
+        zvBindToastHover(root);
+      } else {
+        const oldEl = shell.querySelector<HTMLElement>(ZV_REGION_SELECTORS[region]);
+        if (!oldEl) { patchOk = false; break; }
+        const regionHtml = region === "list"
+          ? zvListRegionHtml(snapshot, provider, isMobile, showMobileGroupStage, zvSigs)
+          : region === "stage"
+            ? zvStageRegionHtml(snapshot, provider, isMobile, showMobileGroupStage, isGroupsView, zvSigs)
+            : zvNavRegionHtml(snapshot, isMobile, zvSigs);
+        if (!regionHtml.trim()) { patchOk = false; break; }
+        const hasil = zvMorphRegion(oldEl, regionHtml);
+        if (!hasil) { patchOk = false; break; }
+        bindRoots.push(hasil);
       }
-    } else if (oldModal) {
-      oldModal.remove();
     }
-    if (shouldAnimateModal) zevuPrepareModalIn(root);
-    bindEvents(snapshot, provider);
-    hydrateCachedMediaElements();
-    lastRenderedModalKind = modal.kind;
-    lastRenderedModalHtml = modalHtmlKey;
-    lastRenderedNoticeText = noticeTextNow;
-    lastRenderedDownloadKey = downloadKeyNow;
-    shouldAnimateModal = false;
-    lastRenderedHtml = "";
-    return;
+    if (patchOk) {
+      if (shouldAnimateModal) zevuPrepareModalIn(root);
+      if (bindRoots.length) zvBindRegions(bindRoots, snapshot, provider);
+      hydrateCachedMediaElements();
+      if (zvPatchRegions.includes("list")) {
+        if (!zevuReducedMotion() && zvBarBeforePatch.length) {
+          const bars = Array.from(root.querySelectorAll<HTMLElement>(".quota-bar-fill"));
+          if (bars.length === zvBarBeforePatch.length) {
+            bars.forEach((e, i) => {
+              const to = parseFloat(e.style.width);
+              const fr = parseFloat(zvBarBeforePatch[i] || "");
+              if (Number.isFinite(to) && Number.isFinite(fr) && to > 0 && fr !== to) {
+                e.style.transformOrigin = "left center";
+                e.animate([{ transform: `scaleX(${fr / to})` }, { transform: "scaleX(1)" }],
+                  { duration: 650, easing: "cubic-bezier(.22,1,.36,1)" });
+              }
+            });
+          }
+        }
+        if (!zevuReducedMotion()) {
+          root.querySelectorAll<HTMLElement>(".zv-capsule").forEach((cap) => {
+            if (!zvCapBeforePatch) zvBridgeHeight(cap, 0, zvElHeight(cap), 300);
+            const pct = Number(cap.dataset.zvPct ?? "NaN");
+            const bar = cap.querySelector<HTMLElement>(".zv-prog i");
+            if (bar && Number.isFinite(pct)) {
+              const from = zvCapBeforePatch && Number.isFinite(zvCapBeforePatch.pct)
+                ? zvCapBeforePatch.pct : 0;
+              if (from !== pct) bar.animate(
+                [{ transform: `scaleX(${from / 100})` }, { transform: `scaleX(${pct / 100})` }],
+                { duration: 420, easing: ZEVU_IN });
+            }
+          });
+        }
+        if (mobileQuickMenuOpen && !prevQuickMenuOpen && !zevuReducedMotion()) {
+          root.querySelector<HTMLElement>(".mobile-quick-menu")?.classList.add("zevu-menu-in");
+        }
+        if (isMobile && mobileTab === "messages" &&
+            lastRenderedChatFilter !== null && lastRenderedChatFilter !== chatPlatformFilter &&
+            !zevuReducedMotion()) {
+          root.querySelector<HTMLElement>(".wx-chat-filter-pill.active")?.classList.add("zevu-pill-pop");
+        }
+        zvInvalidateFilterCache();
+        if (modal.kind === "none" &&
+            ((isMobile && mobileTab === "messages" && !mobileMessagesQuery.trim()) ||
+             (!isMobile && desktopTab === "chats" && !desktopSearchQuery.trim()))) {
+          const listEl = root.querySelector<HTMLElement>(isMobile ? ".im-chat-list" : ".wx-chat-list");
+          if (listEl) {
+            zvFilterListCache.set(zvFilterCacheKey(isMobile, chatPlatformFilter), listEl.outerHTML);
+          }
+          zvJadwalCacheFilter(snapshot, isMobile);
+        }
+        restoreScrollPosition();
+      }
+      if (zvPatchRegions.includes("stage")) {
+        if (!zvSearchRender && !zvTanpaGerak) {
+          playZevuMsgMotion(root, isGroupsView ? `grp:${snapshot.activeGroupId ?? ""}` : "direct");
+        }
+        restoreScrollPosition();
+      }
+      prevQuickMenuOpen = mobileQuickMenuOpen;
+      prevDownloadToastKey = downloadKeyNow;
+      lastRenderedModalKind = modal.kind;
+      lastRenderedModalHtml = modalHtmlKey;
+      lastRenderedNoticeText = noticeTextNow;
+      lastRenderedDownloadKey = downloadKeyNow;
+      lastRenderedMobileTab = mobileTab;
+      lastRenderedChatFilter = chatPlatformFilter;
+      shouldAnimateModal = false;
+      lastRenderedHtml = "";
+      zvLastBgSig = zvBgSig;
+      zvLastLayarSig = zvLayarSig;
+      zvLastRegionSigs = { ...zvLastRegionSigs };
+      for (const region of zvPatchRegions) zvLastRegionSigs[region] = zvSigs[region];
+      zvStampRegions(root, zvLastRegionSigs);
+      zvCancelBackendRender();
+      zvSyncRouteLock();
+      zvLepasSplash();
+      return;
+    }
   }
   zvLastBgSig = zvBgSig;
-  const isGroupsView = viewMode === "groups";
-  const anyGroupNeedsAuth = snapshot.groupChats.some(groupHasNeedsAuth);
-  const unreadTotal = totalUnreadCount();
-  const hasAppUpdate = Boolean(updateState.result?.hasUpdate);
-  const showMobileGroupStage =
-    isMobile &&
-    isGroupsView &&
-    !mobileGroupListOpen &&
-    Boolean(snapshot.activeGroupId && snapshot.groupChats.some((g) => g.id === snapshot!.activeGroupId));
-
+  /* Shell dirakit dari region cache: region signature sama memakai
+     string lama, tidak dibangun ulang. Urutan simpul persis lama. */
   let nextHtml = "";
   if (isMobile) {
-    syncDesktopNoticeAutoDismiss(snapshot);
     if (showMobileGroupStage) {
       nextHtml = `
         <div class="mobile-shell wx-mobile">
-          ${renderGroupRightStage(snapshot)}
-          ${renderDesktopNoticeToast(snapshot)}
-          ${renderDownloadToast()}
+          ${zvStageRegionHtml(snapshot, provider, isMobile, showMobileGroupStage, isGroupsView, zvSigs)}
+          ${toastHtml}
           ${modalHtml}
         </div>
       `;
     } else {
-      const mobileBodyHtml =
-        mobileTab === "messages"
-          ? renderMobileMessagesTab(snapshot)
-          : mobileTab === "me"
-            ? renderMobileMeTab(snapshot)
-            : mobileTab === "vps"
-              ? renderMobileVpsTab()
-              : renderMobileContactsTab(snapshot);
       nextHtml = `
         <div class="mobile-shell mobile-im-shell wx-mobile">
-          <div class="mobile-im-body">${mobileBodyHtml}</div>
-          <nav class="mobile-bottom-nav" aria-label="${tHtml("main_navigation")}">
-            <button class="mobile-nav-item ${mobileTab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
-              <span class="mobile-nav-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>${""}${unreadTotal > 0 ? renderUnreadBadgeHtml(unreadTotal, "wx-unread-badge mobile-nav-badge") : anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
-              <span class="mobile-nav-label">Dashboard</span>
-            </button>
-            <button class="mobile-nav-item ${mobileTab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
-              <span class="mobile-nav-icon">${ICON_USER_PLUS}</span>
-              <span class="mobile-nav-label">Account</span>
-            </button>
-            <button class="mobile-nav-item ${mobileTab === "vps" ? "active" : ""}" data-mobile-tab="vps" type="button">
-              <span class="mobile-nav-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M6.5 7.5h.01M6.5 16.5h.01"/></svg></span>
-              <span class="mobile-nav-label">VPS</span>
-            </button>
-            <button class="mobile-nav-item ${mobileTab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
-              <span class="mobile-nav-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>${""}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
-              <span class="mobile-nav-label">Setting</span>
-            </button>
-          </nav>
-          ${renderDesktopNoticeToast(snapshot)}
-          ${renderDownloadToast()}
+          ${zvListRegionHtml(snapshot, provider, isMobile, showMobileGroupStage, zvSigs)}
+          ${zvNavRegionHtml(snapshot, isMobile, zvSigs)}
+          ${toastHtml}
           ${modalHtml}
         </div>
       `;
     }
   } else {
-    syncDesktopNoticeAutoDismiss(snapshot);
     nextHtml = `
       <div class="desktop-shell wx-desktop ${snapshot.platform === "windows" ? "is-windows" : snapshot.platform === "macos" ? "is-macos" : ""}">
-        ${renderDesktopLeftRail(snapshot)}
-        ${renderDesktopMiddleColumn(snapshot, provider)}
-        ${renderDesktopStageArea(snapshot, provider, isGroupsView)}
-        ${renderDesktopControlFloatingBar()}
-        ${renderDesktopNoticeToast(snapshot)}
-        ${renderDownloadToast()}
+        ${zvNavRegionHtml(snapshot, isMobile, zvSigs)}
+        ${zvListRegionHtml(snapshot, provider, isMobile, showMobileGroupStage, zvSigs)}
+        ${zvStageRegionHtml(snapshot, provider, isMobile, showMobileGroupStage, isGroupsView, zvSigs)}
+        ${toastHtml}
         ${modalHtml}
       </div>
     `;
@@ -17588,14 +18317,12 @@ function renderNow(): void {
     shouldAnimateModal = false;
     lastRenderedMobileTab = mobileTab;
     lastRenderedChatFilter = chatPlatformFilter;
+    zvLastRegionSigs = zvSigs;
+    zvLastLayarSig = zvLayarSig;
+    zvCancelBackendRender();
+    zvLepasSplash();
     return;
   }
-  // Modal terbuka: baris latar tidak terlihat, ukur rect-nya cuma
-  // layout thrash yang menunda respon tap di dalam modal.
-  const zevuRowRectsBefore =
-    isMobile && modal.kind === "none" && lastRenderedChatFilter !== null &&
-    lastRenderedChatFilter !== chatPlatformFilter
-      ? captureZevuRowRects(root) : new Map<string, number>();
   const zevuTabOrder: Record<MobileTab, number> = { messages: 0, contacts: 1, vps: 2, me: 3 };
   const zevuTabChanged =
     isMobile && lastRenderedMobileTab !== null && lastRenderedMobileTab !== mobileTab;
@@ -17621,12 +18348,13 @@ function renderNow(): void {
   // Lebar lama ditangkap per posisi (hanya dipakai kalau jumlah bar sama).
   const zvBarBefore = Array.from(root.querySelectorAll<HTMLElement>(".quota-bar-fill"))
     .map((e) => e.style.width);
+  zvInvalidateFilterCache();
   lastRenderedHtml = nextHtml;
   // 0.2.5: layar yang sama ditambal, bukan dibongkar. Pindah tab,
   // buka/tutup/ganti modal, pindah stage tetap render penuh.
-  const zvScreenSig = `${isMobile}|${mobileTab}|${modal.kind}|${showMobileGroupStage}|${viewMode}|${snapshot.activeGroupId ?? ""}|${modal.kind === "settings" ? modal.tab : ""}|${modal.kind === "cue-auth" ? modal.uuid : ""}`;
-  const zvMorphed = zvScreenSig === zvLastScreenSig && !shouldAnimateModal &&
-    Boolean(root.firstElementChild) && zvMorphRender(root, nextHtml);
+  const zvLayarSama = zvScreenSig === zvLastScreenSig;
+  const zvMorphed = zvLayarSama && !shouldAnimateModal &&
+    Boolean(root.firstElementChild) && zvMorphRender(root, nextHtml, zvSigs);
   zvLastScreenSig = zvScreenSig;
   const zvKeptInputId = zvMorphed ? null :
     focusedInput instanceof HTMLInputElement && ZV_SEARCH_INPUT_IDS.has(focusedInput.id)
@@ -17634,6 +18362,7 @@ function renderNow(): void {
       : null;
   const zvKeptInput = zvKeptInputId ? zvRenderKeepingInput(root, nextHtml, zvKeptInputId) : false;
   if (!zvMorphed && !zvKeptInput) root.innerHTML = nextHtml;
+  zvStampRegions(root, zvSigs);
   // QC 0.2.9 video 43: toast tidak pernah dobel, jalur render apa pun.
   root.querySelectorAll("#wx-top-toast").forEach((e, i) => { if (i) e.remove(); });
   if (!zevuReducedMotion() && zvBarBefore.length && !zevuTabChanged) { // QC 9: bar tab lama tidak dianimasikan ke tab baru
@@ -17657,9 +18386,21 @@ function renderNow(): void {
     syncDesktopLeftPaneWidthToBackend(false);
   }
 
-  // Tambal tanpa simpul baru = listener lama semua masih benar,
-  // ratusan querySelector bindEvents tidak dibayar lagi.
-  if (!zvMorphed || zvMorphInserted) bindEvents(snapshot, provider);
+  /* 1.0.65 funnel bind: layar sama + morph = bind scoped hanya root
+     region berubah (wilayah DOM tidak berubah tidak di-query/bind
+     ulang). Layar ganti / bongkar penuh = bind penuh seperti dulu.
+     Tambal tanpa simpul baru = nol bind. */
+  if (!zvMorphed || zvKeptInput) {
+    zvBindFullPasses += 1;
+    bindEvents(snapshot, provider);
+  } else if (zvMorphInserted) {
+    const bindRoots = zvBerubah
+      .map((r) => root.querySelector<HTMLElement>(ZV_REGION_SELECTORS[r]))
+      .filter((el): el is HTMLElement => Boolean(el));
+    if (bindRoots.length) zvBindRegions(bindRoots, snapshot, provider);
+    else { zvBindFullPasses += 1; bindEvents(snapshot, provider); }
+  }
+  zvBindToastHover(root);
   hydrateCachedMediaElements();
   /* Animasi masuk sekali jalan: hanya transisi tertutup->terbuka /
      toast unduhan baru, tidak replay tiap render (1.0.36). */
@@ -17668,32 +18409,24 @@ function renderNow(): void {
   }
   prevQuickMenuOpen = mobileQuickMenuOpen;
   if (downloadKeyNow && downloadKeyNow !== prevDownloadToastKey && !zevuReducedMotion()) {
-    root.querySelector<HTMLElement>(".download-toast")?.classList.add("zevu-toast-in");
+    const dl = root.querySelector<HTMLElement>(".download-toast");
+    if (dl) {
+      dl.classList.remove("zevu-toast-in");
+      void dl.offsetWidth;
+      dl.classList.add("zevu-toast-in");
+    }
   }
   prevDownloadToastKey = downloadKeyNow;
-  // QC HP 0.2.6: simpul toast dipertahankan tambalan DOM, kelas
-  // animasi masuknya sama seperti sebelumnya jadi CSS tidak pernah
-  // memutar ulang — toast pertama beranimasi, berikutnya nongol
-  // seketika (video 14:24). Teks/kunci baru = animasi masuk baru,
-  // satu simpul yang sama, nol dobel.
+  /* 1.0.65 toast satu animasi CSS transform saja opacity 1.
+     WAAPI ganda di atas CSS dibuang. Simpul yang dipertahankan
+     tambalan DOM: kelas animasi dilepas + dipasang lagi supaya
+     teks baru tetap beranimasi masuk, satu simpul nol dobel. */
   if (!zevuReducedMotion() && noticeTextNow && noticeTextNow !== lastRenderedNoticeText) {
     const toast = root.querySelector<HTMLElement>("#wx-top-toast");
     if (toast) {
-      toast.getAnimations().forEach((x) => x.cancel());
-      toast.animate(
-        [{ transform: "translate3d(-50%,-20px,0) scale(.92)", opacity: 0 },
-         { transform: "translate3d(-50%,0,0) scale(1)", opacity: 1 }],
-        { duration: 420, easing: "cubic-bezier(.22,1.2,.36,1)" });
-    }
-  }
-  if (!zevuReducedMotion() && downloadKeyNow && downloadKeyNow !== lastRenderedDownloadKey) {
-    const dl = root.querySelector<HTMLElement>(".download-toast");
-    if (dl) {
-      dl.getAnimations().forEach((x) => x.cancel());
-      dl.animate(
-        [{ transform: "translate3d(0,14px,0) scale(.95)", opacity: 0 },
-         { transform: "translate3d(0,0,0) scale(1)", opacity: 1 }],
-        { duration: 420, easing: "cubic-bezier(.22,1.2,.36,1)" });
+      toast.classList.remove("zevu-toast-in");
+      void toast.offsetWidth;
+      toast.classList.add("zevu-toast-in");
     }
   }
   if (!zevuReducedMotion() && !zevuTabChanged) {
@@ -17737,6 +18470,15 @@ function renderNow(): void {
     }
   }
   restoreScrollPosition();
+  if (modal.kind === "none" &&
+      ((isMobile && mobileTab === "messages" && !mobileMessagesQuery.trim()) ||
+       (!isMobile && desktopTab === "chats" && !desktopSearchQuery.trim()))) {
+    const listEl = root.querySelector<HTMLElement>(isMobile ? ".im-chat-list" : ".wx-chat-list");
+    if (listEl) {
+      zvFilterListCache.set(zvFilterCacheKey(isMobile, chatPlatformFilter), listEl.outerHTML);
+    }
+    zvJadwalCacheFilter(snapshot, isMobile);
+  }
   // Hasil pencarian tidak pakai luncuran baris: di video HP baris lama
   // meluncur 420ms di atas hasil baru sampai keduanya kelihatan dobel.
   if (isMobile && modal.kind === "none" && !zevuReducedMotion() && !zvKeptInput && !zvSearchRender && !zvAccordionRender && !zvTanpaGerak) {
@@ -17762,11 +18504,9 @@ function renderNow(): void {
          sudah dicabut buat snapshot/sync dan pencarian, filter yang
          tertinggal. Isi baru padat utuh seketika; yang bergerak cuma
          pil filter-nya. */
-      void zevuRowRectsBefore; void playZevuRowMotion;
     }
-    // 0.2.5: snapshot/sync TIDAK meluncurkan baris lagi (FLIP z-index 2
-    // di atas tetangga semi-transparan = ghost by design). FLIP cuma
-    // ganti filter, aksi Owner sendiri.
+    // Snapshot/sync/ganti filter TIDAK meluncurkan baris (FLIP z-index 2
+    // di atas tetangga semi-transparan = ghost by design).
   }
   if (!zvKeptInput && !zvSearchRender && !zvTanpaGerak) {
     playZevuMsgMotion(root, isGroupsView ? `grp:${snapshot.activeGroupId ?? ""}` : "direct");
@@ -17812,7 +18552,11 @@ function renderNow(): void {
   // 0.4.2: render apa pun (snapshot, balasan masuk, ganti akun) tidak
   // boleh membuka kunci layar atau menghidupkan fokus di bawahnya;
   // kunci dipasang lagi sinkron sebelum paint dari status terakhir.
+  zvLastRegionSigs = zvSigs;
+  zvLastLayarSig = zvLayarSig;
+  zvCancelBackendRender();
   zvSyncRouteLock();
+  zvLepasSplash();
 }
 
 let suppressMobileRowClickUntilMs = 0;
@@ -18257,6 +19001,467 @@ function bindGroupMessageRegionEvents(
   });
 }
 
+/* 1.0.65: binding baris daftar chat dipisah scoped. Render penuh
+   memanggilnya dengan document; ganti filter memanggilnya hanya
+   untuk .im-chat-list/.wx-chat-list baru dari cache HTML, shell
+   tidak di-bind ulang. Panggilan swap wajib lewat zvGuardedBind
+   supaya hitungan listener tercatat (simpul yang dipertahankan
+   morph render berikutnya tidak dobel). */
+function zvBindChatRows(root: ParentNode, state: ManagerSnapshot, provider: ProviderInfo): void {
+  root.querySelectorAll<HTMLElement>("[data-mobile-ext-chat-id]").forEach((row) => {
+    row.addEventListener("click", async () => {
+      if (modal.kind !== "none") return;
+      const eid = row.dataset.mobileExtChatId;
+      const ext = (state.externalAgents ?? []).find((e) => e.id === eid);
+      if (ext) {
+        await openExternalDirectSession(ext);
+      }
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-select-group-id]").forEach((row) => {
+    row.addEventListener("click", async (ev) => {
+      if ((ev.target as HTMLElement | null)?.closest(".reorder-stack")) return;
+      if (modal.kind !== "none") return;
+      const gid = row.dataset.selectGroupId;
+      if (!gid) return;
+      clearUnreadForTarget(unreadKeyForGroup(gid));
+      if (isMobilePlatform(state.platform)) {
+        viewMode = "groups";
+        mobileQuickMenuOpen = false;
+      }
+      mobileGroupListOpen = false;
+      // Patch-dulu: baris grup aktif+sibuk frame yang sama
+      // sebelum await backend; gagal render memulihkan.
+      zvPatchAktif(row, "[data-select-group-id]");
+      if (gid === state.activeGroupId) {
+        zvRenderBerikut();
+        return;
+      }
+      forceChatScrollBottomKeys.add(`group:${gid}`);
+      const selesaiSibuk = zvSibuk(row);
+      try {
+        await callCommand("select_group_chat", { groupId: gid });
+      } finally {
+        selesaiSibuk();
+      }
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-remove-uuid]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const uuid = btn.dataset.removeUuid;
+      const targetPid = resolveElementProviderId(btn, provider.id);
+      const acc = state.accounts.find((a) => a.providerId === targetPid && a.uuid === uuid);
+      if (acc) {
+        await setModal({ kind: "remove", account: acc });
+      }
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-switch-uuid]").forEach((row) => {
+    row.addEventListener("dragstart", (ev) => {
+      if (
+        row.getAttribute("draggable") !== "true" ||
+        isMobilePlatform(state.platform) ||
+        modal.kind !== "none" ||
+        state.conflicts.length > 0 ||
+        busy
+      ) {
+        ev.preventDefault();
+        return;
+      }
+      const uuid = row.dataset.switchUuid;
+      if (!uuid) {
+        ev.preventDefault();
+        return;
+      }
+      draggingAccountUuid = uuid;
+      draggingAccountProviderId = resolveElementProviderId(row, provider.id);
+      if (ev.dataTransfer) {
+        ev.dataTransfer.effectAllowed = "move";
+        ev.dataTransfer.setData("text/plain", uuid);
+      }
+      requestAnimationFrame(() => row.classList.add("dragging"));
+    });
+
+    row.addEventListener("dragover", (ev) => {
+      if (!draggingAccountUuid || !draggingAccountProviderId) return;
+      const targetUuid = row.dataset.switchUuid;
+      const targetPid = resolveElementProviderId(row, provider.id);
+      if (!targetUuid || targetUuid === draggingAccountUuid || targetPid !== draggingAccountProviderId) return;
+      ev.preventDefault();
+      if (ev.dataTransfer) {
+        ev.dataTransfer.dropEffect = "move";
+      }
+      const rect = row.getBoundingClientRect();
+      const insertBefore = ev.clientY < rect.top + rect.height / 2;
+      row.classList.toggle("drag-over-top", insertBefore);
+      row.classList.toggle("drag-over-bottom", !insertBefore);
+    });
+
+    row.addEventListener("dragleave", (ev) => {
+      if (row.contains(ev.relatedTarget as Node | null)) return;
+      row.classList.remove("drag-over-top", "drag-over-bottom");
+    });
+
+    row.addEventListener("drop", async (ev) => {
+      if (!draggingAccountUuid || !draggingAccountProviderId) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const srcUuid = draggingAccountUuid;
+      const targetPid = draggingAccountProviderId;
+      const targetUuid = row.dataset.switchUuid;
+      const rowPid = resolveElementProviderId(row, provider.id);
+      const insertBefore = row.classList.contains("drag-over-top");
+      row.classList.remove("drag-over-top", "drag-over-bottom");
+      if (!targetUuid || targetUuid === srcUuid || rowPid !== targetPid) return;
+      const ordered = state.accounts
+        .filter((a) => a.providerId === targetPid)
+        .map((a) => a.uuid);
+      const fromIdx = ordered.indexOf(srcUuid);
+      if (fromIdx === -1) return;
+      ordered.splice(fromIdx, 1);
+      const toIdx = ordered.indexOf(targetUuid);
+      if (toIdx === -1) return;
+      ordered.splice(insertBefore ? toIdx : toIdx + 1, 0, srcUuid);
+      draggingAccountUuid = null;
+      draggingAccountProviderId = null;
+      await callCommand("reorder_accounts", {
+        providerId: targetPid,
+        orderedUuids: ordered,
+      });
+    });
+
+    row.addEventListener("dragend", () => {
+      draggingAccountUuid = null;
+      draggingAccountProviderId = null;
+      document
+        .querySelectorAll<HTMLElement>(".account-row.dragging, .account-row.drag-over-top, .account-row.drag-over-bottom")
+        .forEach((el) => {
+          el.classList.remove("dragging", "drag-over-top", "drag-over-bottom");
+        });
+    });
+
+    row.addEventListener("mouseenter", () => {
+      clearHoverPrewarmTimer();
+      if (isMobilePlatform(state.platform) || modal.kind !== "none" || busy) return;
+      const uuid = row.dataset.switchUuid;
+      if (!uuid) return;
+      const targetPid = resolveElementProviderId(row, provider.id);
+      if (
+        targetPid === "cue" ||
+        targetPid === "xiaodou" ||
+        targetPid === "dot" ||
+        targetPid === "api" ||
+        targetPid === "cli"
+      ) {
+        return;
+      }
+      const acc = state.accounts.find((a) => a.providerId === targetPid && a.uuid === uuid);
+      if (!acc || acc.lightweightChat) return;
+      const isActive =
+        state.activeAccount?.providerId === targetPid && state.activeAccount?.uuid === uuid;
+      const isWarm = state.warmAccounts.some(
+        (w) => w.providerId === targetPid && w.uuid === uuid
+      );
+      if (isActive || isWarm) return;
+      hoverPrewarmTimer = window.setTimeout(() => {
+        hoverPrewarmTimer = null;
+        void invoke("prewarm_account", { providerId: targetPid, uuid }).catch(() => {});
+      }, 260);
+    });
+
+    row.addEventListener("mouseleave", clearHoverPrewarmTimer);
+    row.addEventListener("mousedown", clearHoverPrewarmTimer);
+
+    row.addEventListener("click", async (ev) => {
+      if (
+        (ev.target as HTMLElement | null)?.closest(".reorder-stack, .mob-drag-handle") ||
+        Date.now() < suppressMobileRowClickUntilMs
+      ) {
+        return;
+      }
+      clearHoverPrewarmTimer();
+      const uuid = row.dataset.switchUuid;
+      if (!uuid) return;
+      const targetPid = resolveElementProviderId(row, provider.id);
+      // Patch-dulu: baris tujuan sibuk sebelum await switch;
+      // gagal baris pulih apa adanya.
+      const selesaiSibuk = zvSibuk(row);
+      row.classList.add("switching");
+      try {
+        await openAccountSession(targetPid, uuid);
+      } finally {
+        selesaiSibuk();
+        if (row.isConnected) row.classList.remove("switching");
+      }
+    });
+  });
+
+  if (isMobilePlatform(state.platform) && modal.kind === "none" && state.conflicts.length === 0) {
+    root.querySelectorAll<HTMLButtonElement>(".mob-drag-handle").forEach((handle) => {
+      let pressTimer: number | null = null;
+      let startX = 0;
+      let startY = 0;
+      let dragActive = false;
+      let dragCancelled = false;
+      let dragRow: HTMLElement | null = null;
+      let dragParent: HTMLElement | null = null;
+      let dragPid: ProviderId | null = null;
+      let dragGrabDy = 0;
+      let dragLastY = 0;
+      let dragScrollEl: HTMLElement | null = null;
+      let dragAutoRaf: number | null = null;
+
+      const stopAutoScroll = () => {
+        if (dragAutoRaf !== null) cancelAnimationFrame(dragAutoRaf);
+        dragAutoRaf = null;
+      };
+      const findScrollParent = (el: HTMLElement): HTMLElement | null => {
+        let cur: HTMLElement | null = el.parentElement;
+        while (cur) {
+          const oy = getComputedStyle(cur).overflowY;
+          if ((oy === "auto" || oy === "scroll") && cur.scrollHeight > cur.clientHeight + 4) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      };
+      // Satu jalur posisi drag: semua hitungan piksel layar (client),
+      // transform dibagi zoom aplikasi supaya kartu nempel persis di
+      // jari di zoom 70-150% (dulu tidak dibagi: kartu mental jauh).
+      const updateDragPosition = (y: number) => {
+        if (!dragRow || !dragParent || !dragPid) return;
+        const zoom = zevuZoomFactor();
+        const siblings = Array.from(dragParent.children).filter(
+          (el): el is HTMLElement =>
+            el instanceof HTMLElement &&
+            el.dataset.providerId === dragPid &&
+            Boolean(el.dataset.switchUuid)
+        );
+        const dragIdx = siblings.indexOf(dragRow);
+        if (dragIdx === -1) return;
+        const parentRectTop = dragParent.getBoundingClientRect().top;
+        const layoutTopClient = (el: HTMLElement) =>
+          parentRectTop + (el.offsetTop - dragParent!.offsetTop) * zoom;
+        for (let i = 0; i < siblings.length; i++) {
+          const sib = siblings[i];
+          if (sib === dragRow) continue;
+          const mid = layoutTopClient(sib) + (sib.offsetHeight * zoom) / 2;
+          const shouldSwap = (i < dragIdx && y < mid) || (i > dragIdx && y > mid);
+          if (!shouldSwap) continue;
+          const beforeRects = new Map<HTMLElement, number>();
+          siblings.forEach((el) => {
+            if (el !== dragRow) beforeRects.set(el, el.getBoundingClientRect().top);
+          });
+          if (i < dragIdx) dragParent.insertBefore(dragRow, sib);
+          else dragParent.insertBefore(dragRow, sib.nextElementSibling);
+          flipZevuSiblings(siblings.filter((el) => el !== dragRow), beforeRects);
+          break;
+        }
+        const followDy = (y - dragGrabDy - layoutTopClient(dragRow)) / zoom;
+        dragRow.style.transition = "none";
+        dragRow.style.transform = `translate3d(0, ${followDy}px, 0) scale(1.02)`;
+        dragRow.style.willChange = "transform";
+      };
+      // Auto-scroll tepi: jari diam di dekat tepi atas/bawah daftar,
+      // daftar jalan sendiri mulus (rAF, kecepatan ikut jarak ke tepi)
+      // dan posisi/swap kartu dihitung ulang tiap frame.
+      const autoScrollStep = () => {
+        dragAutoRaf = null;
+        if (!dragActive || !dragScrollEl) return;
+        const rect = dragScrollEl.getBoundingClientRect();
+        const edge = 76;
+        let dy = 0;
+        if (dragLastY < rect.top + edge) dy = -Math.ceil(((rect.top + edge - dragLastY) / edge) * 16);
+        else if (dragLastY > rect.bottom - edge) dy = Math.ceil(((dragLastY - (rect.bottom - edge)) / edge) * 16);
+        if (dy !== 0) {
+          const before = dragScrollEl.scrollTop;
+          dragScrollEl.scrollTop = before + dy / zevuZoomFactor();
+          if (dragScrollEl.scrollTop !== before) updateDragPosition(dragLastY);
+        }
+        dragAutoRaf = requestAnimationFrame(autoScrollStep);
+      };
+
+      const clearPressTimer = () => {
+        if (pressTimer !== null) {
+          window.clearTimeout(pressTimer);
+          pressTimer = null;
+        }
+      };
+
+      const finishDrag = async (commit: boolean) => {
+        clearPressTimer();
+        stopAutoScroll();
+        if (!dragActive || !dragRow || !dragParent || !dragPid) {
+          dragActive = false;
+          return;
+        }
+        dragActive = false;
+        dragRow.style.transition = "transform 240ms cubic-bezier(.22,1,.36,1)";
+        dragRow.style.transform = "";
+        const settledRow = dragRow;
+        window.setTimeout(() => { settledRow.style.transition = ""; }, 270);
+        dragRow.classList.remove("mob-dragging");
+        dragParent.classList.remove("mob-drag-active");
+        suppressMobileRowClickUntilMs = Date.now() + 350;
+
+        const pid = dragPid;
+        const siblings = Array.from(dragParent.children).filter(
+          (el): el is HTMLElement =>
+            el instanceof HTMLElement &&
+            el.dataset.providerId === pid &&
+            Boolean(el.dataset.switchUuid)
+        );
+        const orderedUuids = siblings
+          .map((el) => el.dataset.switchUuid || "")
+          .filter(Boolean);
+        const origUuids = state.accounts
+          .filter((a) => a.providerId === pid)
+          .map((a) => a.uuid);
+        dragRow = null;
+        dragParent = null;
+        dragPid = null;
+        if (
+          commit &&
+          orderedUuids.length === origUuids.length &&
+          orderedUuids.some((u, i) => u !== origUuids[i])
+        ) {
+          await callCommand("reorder_accounts", {
+            providerId: pid,
+            orderedUuids,
+          });
+        }
+      };
+
+      handle.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+      });
+
+      handle.addEventListener(
+        "touchstart",
+        (ev) => {
+          if (ev.touches.length !== 1 || busy) return;
+          ev.stopPropagation();
+          const row = handle.closest<HTMLElement>("[data-switch-uuid]");
+          const parent = row?.parentElement;
+          const pid = handle.dataset.mobDragProvider as ProviderId | undefined;
+          if (!row || !parent || !pid) return;
+          dragRow = row;
+          dragParent = parent;
+          dragPid = pid;
+          dragActive = false;
+          dragCancelled = false;
+          startX = ev.touches[0].clientX;
+          startY = ev.touches[0].clientY;
+          dragLastY = startY;
+          clearPressTimer();
+          pressTimer = window.setTimeout(() => {
+            pressTimer = null;
+            if (dragCancelled || !dragRow || !dragParent) return;
+            dragActive = true;
+            dragLastY = startY;
+            dragGrabDy = dragLastY - dragRow.getBoundingClientRect().top;
+            dragScrollEl = findScrollParent(dragRow);
+            dragRow.classList.add("mob-dragging");
+            if (dragAutoRaf === null) dragAutoRaf = requestAnimationFrame(autoScrollStep);
+            dragParent.classList.add("mob-drag-active");
+            try {
+              navigator.vibrate?.(15);
+            } catch {}
+          }, 400);
+        },
+        { passive: true }
+      );
+
+      handle.addEventListener(
+        "touchmove",
+        (ev) => {
+          if (ev.touches.length !== 1) return;
+          const touch = ev.touches[0];
+          if (!dragActive) {
+            dragLastY = touch.clientY;
+            if (Math.hypot(touch.clientX - startX, touch.clientY - startY) > 8) {
+              dragCancelled = true;
+              clearPressTimer();
+            }
+            return;
+          }
+          ev.preventDefault();
+          ev.stopPropagation();
+          dragLastY = touch.clientY;
+          updateDragPosition(touch.clientY);
+        },
+        { passive: false }
+      );
+
+      handle.addEventListener("touchend", (ev) => {
+        if (dragActive) {
+          ev.stopPropagation();
+          ev.preventDefault();
+        }
+        void finishDrag(true);
+      });
+
+      handle.addEventListener("touchcancel", () => {
+        dragCancelled = true;
+        void finishDrag(false);
+      });
+    });
+  }
+
+  root.querySelectorAll<HTMLElement>("[data-jump-hit-group]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const gid = btn.dataset.jumpHitGroup;
+      const msgId = btn.dataset.jumpMsgId;
+      if (!gid || !msgId) return;
+      pendingScrollMessageId = msgId;
+      desktopSearchQuery = "";
+      mobileMessagesQuery = "";
+      clearUnreadForTarget(unreadKeyForGroup(gid));
+      if (isMobilePlatform(state.platform)) {
+        viewMode = "groups";
+        mobileGroupListOpen = false;
+      }
+      await callCommand("select_group_chat", { groupId: gid });
+    });
+  });
+  root.querySelectorAll<HTMLElement>("[data-jump-hit-provider]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const pid = btn.dataset.jumpHitProvider as ProviderId | undefined;
+      const uuid = btn.dataset.jumpHitUuid;
+      const topicId = btn.dataset.jumpHitTopic;
+      const msgId = btn.dataset.jumpMsgId;
+      if (!pid || !uuid || !msgId) return;
+      pendingScrollMessageId = msgId;
+      desktopSearchQuery = "";
+      mobileMessagesQuery = "";
+      clearUnreadForTarget(unreadKeyForAccount(pid, uuid));
+      directTopicsOpen = false;
+      if (topicId) {
+        try {
+          snapshot = await invoke<ManagerSnapshot>("switch_direct_chat_topic", {
+            providerId: pid,
+            uuid,
+            topicId,
+          });
+        } catch {
+        }
+      }
+      await callCommand("switch_account", { providerId: pid, uuid });
+      if (isMobilePlatform(state.platform)) {
+        const refreshed = snapshot?.accounts.find((a) => a.providerId === pid && a.uuid === uuid);
+        const ext = (snapshot?.externalAgents ?? []).find((e) => e.id === uuid);
+        if (usesNativeDirectStage(refreshed) || ext) {
+          await setModal({ kind: "cue-auth", providerId: pid, uuid });
+        }
+      }
+    });
+  });
+}
+
 function bindEvents(state0: ManagerSnapshot, provider: ProviderInfo): void {
   // Listener simpul yang dipertahankan tambalan DOM harus membaca
   // snapshot TERBARU, bukan yang ada saat pertama di-bind.
@@ -18466,16 +19671,7 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
     render();
   });
 
-  document.querySelectorAll<HTMLElement>("[data-mobile-ext-chat-id]").forEach((row) => {
-    row.addEventListener("click", async () => {
-      if (modal.kind !== "none") return;
-      const eid = row.dataset.mobileExtChatId;
-      const ext = (state.externalAgents ?? []).find((e) => e.id === eid);
-      if (ext) {
-        await openExternalDirectSession(ext);
-      }
-    });
-  });
+  zvBindChatRows(document, state, provider);
 
   document.querySelectorAll<HTMLElement>("[data-desktop-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -18497,10 +19693,41 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
       setChatPlatformFilter(next);
       scrollOffsets["desktop:chats"] = 0;
       scrollOffsets["mobile:messages"] = 0;
-      // Patch-dulu: pill aktif pindah frame yang sama, daftar
-      // menyusul render frame berikutnya.
       zvPatchAktif(btn, "[data-chat-filter]");
-      zvFrameBerikut(() => { zvUrgent(() => render()); restoreScrollPosition(); });
+      if (!zevuReducedMotion()) {
+        btn.classList.add("zevu-pill-pop");
+        btn.addEventListener("animationend", () => btn.classList.remove("zevu-pill-pop"), { once: true });
+      }
+      /* Ganti hanya daftar dari cache HTML per filter, tugas ketuk
+         yang sama. Keadaan kosong/cari/modal: render mendesak tugas
+         yang sama (tombol kosong butuh binding shell), tetap nol
+         double-rAF. */
+      const mobile = isMobilePlatform(state.platform);
+      const query = mobile ? mobileMessagesQuery : desktopSearchQuery;
+      const listEl = document.querySelector<HTMLElement>(mobile ? ".im-chat-list" : ".wx-chat-list");
+      if (listEl && !query.trim() && modal.kind === "none") {
+        const key = zvFilterCacheKey(mobile, next);
+        let html = zvFilterListCache.get(key);
+        if (!html) {
+          html = mobile ? zvMobileChatListHtml(state, next) : renderDesktopChatsTab(state, "", next);
+          if (html.includes(mobile ? "im-chat-list" : "wx-chat-list")) zvFilterListCache.set(key, html);
+        }
+        if (html.includes(mobile ? "im-chat-list" : "wx-chat-list")) {
+          const tpl = document.createElement("template");
+          tpl.innerHTML = html.trim();
+          const newList = tpl.content.firstElementChild as HTMLElement | null;
+          if (newList) {
+            listEl.replaceWith(newList);
+            zvGuardedBind(() => zvBindChatRows(newList, state, provider));
+            lastRenderedChatFilter = next;
+            zvLastBgSig = `${mobile}|${mobileTab}|${viewMode}|${state.activeGroupId ?? ""}|${mobileGroupListOpen}|${state.activeAccount?.providerId ?? ""}:${state.activeAccount?.uuid ?? ""}|${next}`;
+            restoreScrollPosition();
+            return;
+          }
+        }
+      }
+      zvUrgent(() => render());
+      restoreScrollPosition();
     });
   });
 
@@ -19031,35 +20258,6 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
       const g = state.groupChats.find((x) => x.id === gid);
       if (g) {
         await setModal({ kind: "delete-group", group: g });
-      }
-    });
-  });
-
-  document.querySelectorAll<HTMLElement>("[data-select-group-id]").forEach((row) => {
-    row.addEventListener("click", async (ev) => {
-      if ((ev.target as HTMLElement | null)?.closest(".reorder-stack")) return;
-      if (modal.kind !== "none") return;
-      const gid = row.dataset.selectGroupId;
-      if (!gid) return;
-      clearUnreadForTarget(unreadKeyForGroup(gid));
-      if (isMobilePlatform(state.platform)) {
-        viewMode = "groups";
-        mobileQuickMenuOpen = false;
-      }
-      mobileGroupListOpen = false;
-      // Patch-dulu: baris grup aktif+sibuk frame yang sama
-      // sebelum await backend; gagal render memulihkan.
-      zvPatchAktif(row, "[data-select-group-id]");
-      if (gid === state.activeGroupId) {
-        zvRenderBerikut();
-        return;
-      }
-      forceChatScrollBottomKeys.add(`group:${gid}`);
-      const selesaiSibuk = zvSibuk(row);
-      try {
-        await callCommand("select_group_chat", { groupId: gid });
-      } finally {
-        selesaiSibuk();
       }
     });
   });
@@ -20572,11 +21770,9 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
       modal.tab = nextTab;
       modalInnerScrollTops[".settings-tab-body"] = 0;
       zvPatchAktif(btn, "[data-settings-tab]");
-      zvFrameBerikut(() => {
-        zvUrgent(() => render());
-        const bodyEl = document.querySelector<HTMLElement>(".settings-tab-body");
-        if (bodyEl) bodyEl.scrollTop = 0;
-      });
+      zvUrgent(() => render());
+      const bodyEl = document.querySelector<HTMLElement>(".settings-tab-body");
+      if (bodyEl) bodyEl.scrollTop = 0;
     });
   });
 
@@ -23128,51 +24324,7 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   }
 
-  document.querySelector("#dismiss-notice-btn")?.addEventListener("click", () => {
-    dismissDesktopNoticeNow();
-  });
-
-  const topToastEl = document.querySelector("#wx-top-toast");
-  if (topToastEl) {
-    topToastEl.addEventListener("mouseenter", () => {
-      desktopNoticeHovering = true;
-      clearDesktopNoticeTimer();
-    });
-    topToastEl.addEventListener("mouseleave", () => {
-      desktopNoticeHovering = false;
-      const cur = snapshot?.notice?.trim();
-      if (cur) {
-        scheduleDesktopNoticeDismiss(cur);
-      }
-    });
-  }
-
-  const toastEl = document.querySelector("#download-toast");
-  if (toastEl) {
-    toastEl.addEventListener("mouseenter", () => {
-      clearDownloadToastTimer();
-    });
-    toastEl.addEventListener("mouseleave", () => {
-      scheduleDownloadToastDismiss();
-    });
-  }
-  document.querySelector<HTMLButtonElement>("#download-reveal-btn")?.addEventListener("click", async (ev) => {
-    const rawId = (ev.currentTarget as HTMLButtonElement).dataset.downloadId;
-    const downloadId = rawId ? Number(rawId) : NaN;
-    if (!Number.isFinite(downloadId)) return;
-    try {
-      await invoke<void>("reveal_downloaded_file", { downloadId });
-    } catch (err) {
-      if (snapshot) {
-        snapshot = { ...snapshot, notice: zvHumanError(err) };
-        rerenderPreservingScroll();
-      }
-    }
-  });
-  document.querySelector("#download-close-btn")?.addEventListener("click", () => {
-    clearDownloadToastTimer();
-    dismissDownloadToastNow();
-  });
+  /* Toast: delegasi root data-zv-action + zvBindToastHover (1.0.65 funnel), nol bind di sini. */
 
   document.querySelector("#check-update-btn")?.addEventListener("click", async () => {
     if (modal.kind !== "none") return;
@@ -23309,63 +24461,31 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelectorAll<HTMLButtonElement>("[data-toggle-lightweight-uuid]").forEach((btn) => {
-    btn.addEventListener("click", async (ev) => {
+    btn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       const uuid = btn.dataset.toggleLightweightUuid;
       if (!uuid) return;
       const targetPid = resolveElementProviderId(btn, provider.id);
       const enabled = btn.dataset.lightweightEnabled !== "1";
       cueStageError = "";
-      // 1.0.63 QC Owner: toggle Mode Ringan seketika target 10 ms.
-      // Ikon + keadaan lokal berubah frame yang sama, backend
-      // menyusul di latar, gagal = revert. Semua akun/provider.
-      btn.classList.toggle("active", enabled);
-      btn.dataset.lightweightEnabled = enabled ? "1" : "0";
-      const accOpt = snapshot?.accounts.find(
-        (a) => a.providerId === targetPid && a.uuid === uuid
-      );
-      if (accOpt) accOpt.lightweightChat = enabled;
-      const ok = await callCommand("set_account_lightweight_chat", {
-        providerId: targetPid,
-        uuid,
-        enabled,
+      /* Petir di daftar akun/drawer SAKLAR saja, tetap di daftar
+         (QC 0.4.6). Segmen Ringan/Web di dalam akun pindah
+         permukaan sesudah backend mengiyakan: Web dari Ringan =
+         tutup Ringan lalu buka halaman web akunnya; Ringan dari
+         panggung web = buka halaman Ringan. Asal ruangan utuh. */
+      const segmen = btn.classList.contains("wx-mode-opt");
+      const dariRingan = !enabled && modal.kind === "cue-auth" && modal.uuid === uuid;
+      zvToggleLightweight(targetPid, uuid, enabled, !segmen ? null : async () => {
+        if (dariRingan) {
+          const asal = zvAccountOrigin;
+          await setModal({ kind: "none" });
+          if (asal) zvAccountOrigin = asal;
+          await callCommand("switch_account", { providerId: targetPid, uuid });
+        } else if (enabled && modal.kind === "none") {
+          await callCommand("switch_account", { providerId: targetPid, uuid });
+          await setModal({ kind: "cue-auth", providerId: targetPid, uuid });
+        }
       });
-      /* QC 0.2.9 video 43: toggle Web di Mode Ringan cuma membalik
-         bendera backend + toast, modal cue-auth tetap merender
-         halaman Ringan selamanya. Pindah mode harus benar-benar
-         pindah permukaan: Web = tutup Ringan lalu buka halaman web
-         akunnya; Ringan dari panggung web = buka halaman Ringan.
-         Asal ruangan dipertahankan persis. */
-      if (!ok) {
-        btn.classList.toggle("active", !enabled);
-        btn.dataset.lightweightEnabled = enabled ? "0" : "1";
-        if (accOpt) accOpt.lightweightChat = !enabled;
-      }
-      if (ok && !enabled && modal.kind === "cue-auth" && modal.uuid === uuid) {
-        const asal = zvAccountOrigin;
-        await setModal({ kind: "none" });
-        if (asal) zvAccountOrigin = asal;
-        await callCommand("switch_account", { providerId: targetPid, uuid });
-      } else if (ok && enabled && modal.kind === "none" && btn.classList.contains("wx-mode-opt")) {
-        /* QC 0.4.6 poin 1 (23 Des 2026): petir di daftar akun/drawer
-           SAKLAR saja, tetap di daftar, tidak menarik masuk. Owner
-           membuka akunnya sendiri, baru direct ke chat Ringan.
-           Segmen Ringan/Web di dalam akun tetap pindah permukaan. */
-        await callCommand("switch_account", { providerId: targetPid, uuid });
-        await setModal({ kind: "cue-auth", providerId: targetPid, uuid });
-      }
-    });
-  });
-
-  document.querySelectorAll<HTMLElement>("[data-remove-uuid]").forEach((btn) => {
-    btn.addEventListener("click", async (ev) => {
-      ev.stopPropagation();
-      const uuid = btn.dataset.removeUuid;
-      const targetPid = resolveElementProviderId(btn, provider.id);
-      const acc = state.accounts.find((a) => a.providerId === targetPid && a.uuid === uuid);
-      if (acc) {
-        await setModal({ kind: "remove", account: acc });
-      }
     });
   });
 
@@ -23436,358 +24556,6 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
       });
     });
   });
-
-  document.querySelectorAll<HTMLElement>("[data-switch-uuid]").forEach((row) => {
-    row.addEventListener("dragstart", (ev) => {
-      if (
-        row.getAttribute("draggable") !== "true" ||
-        isMobilePlatform(state.platform) ||
-        modal.kind !== "none" ||
-        state.conflicts.length > 0 ||
-        busy
-      ) {
-        ev.preventDefault();
-        return;
-      }
-      const uuid = row.dataset.switchUuid;
-      if (!uuid) {
-        ev.preventDefault();
-        return;
-      }
-      draggingAccountUuid = uuid;
-      draggingAccountProviderId = resolveElementProviderId(row, provider.id);
-      if (ev.dataTransfer) {
-        ev.dataTransfer.effectAllowed = "move";
-        ev.dataTransfer.setData("text/plain", uuid);
-      }
-      requestAnimationFrame(() => row.classList.add("dragging"));
-    });
-
-    row.addEventListener("dragover", (ev) => {
-      if (!draggingAccountUuid || !draggingAccountProviderId) return;
-      const targetUuid = row.dataset.switchUuid;
-      const targetPid = resolveElementProviderId(row, provider.id);
-      if (!targetUuid || targetUuid === draggingAccountUuid || targetPid !== draggingAccountProviderId) return;
-      ev.preventDefault();
-      if (ev.dataTransfer) {
-        ev.dataTransfer.dropEffect = "move";
-      }
-      const rect = row.getBoundingClientRect();
-      const insertBefore = ev.clientY < rect.top + rect.height / 2;
-      row.classList.toggle("drag-over-top", insertBefore);
-      row.classList.toggle("drag-over-bottom", !insertBefore);
-    });
-
-    row.addEventListener("dragleave", (ev) => {
-      if (row.contains(ev.relatedTarget as Node | null)) return;
-      row.classList.remove("drag-over-top", "drag-over-bottom");
-    });
-
-    row.addEventListener("drop", async (ev) => {
-      if (!draggingAccountUuid || !draggingAccountProviderId) return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      const srcUuid = draggingAccountUuid;
-      const targetPid = draggingAccountProviderId;
-      const targetUuid = row.dataset.switchUuid;
-      const rowPid = resolveElementProviderId(row, provider.id);
-      const insertBefore = row.classList.contains("drag-over-top");
-      row.classList.remove("drag-over-top", "drag-over-bottom");
-      if (!targetUuid || targetUuid === srcUuid || rowPid !== targetPid) return;
-      const ordered = state.accounts
-        .filter((a) => a.providerId === targetPid)
-        .map((a) => a.uuid);
-      const fromIdx = ordered.indexOf(srcUuid);
-      if (fromIdx === -1) return;
-      ordered.splice(fromIdx, 1);
-      const toIdx = ordered.indexOf(targetUuid);
-      if (toIdx === -1) return;
-      ordered.splice(insertBefore ? toIdx : toIdx + 1, 0, srcUuid);
-      draggingAccountUuid = null;
-      draggingAccountProviderId = null;
-      await callCommand("reorder_accounts", {
-        providerId: targetPid,
-        orderedUuids: ordered,
-      });
-    });
-
-    row.addEventListener("dragend", () => {
-      draggingAccountUuid = null;
-      draggingAccountProviderId = null;
-      document
-        .querySelectorAll<HTMLElement>(".account-row.dragging, .account-row.drag-over-top, .account-row.drag-over-bottom")
-        .forEach((el) => {
-          el.classList.remove("dragging", "drag-over-top", "drag-over-bottom");
-        });
-    });
-
-    row.addEventListener("mouseenter", () => {
-      clearHoverPrewarmTimer();
-      if (isMobilePlatform(state.platform) || modal.kind !== "none" || busy) return;
-      const uuid = row.dataset.switchUuid;
-      if (!uuid) return;
-      const targetPid = resolveElementProviderId(row, provider.id);
-      if (
-        targetPid === "cue" ||
-        targetPid === "xiaodou" ||
-        targetPid === "dot" ||
-        targetPid === "api" ||
-        targetPid === "cli"
-      ) {
-        return;
-      }
-      const acc = state.accounts.find((a) => a.providerId === targetPid && a.uuid === uuid);
-      if (!acc || acc.lightweightChat) return;
-      const isActive =
-        state.activeAccount?.providerId === targetPid && state.activeAccount?.uuid === uuid;
-      const isWarm = state.warmAccounts.some(
-        (w) => w.providerId === targetPid && w.uuid === uuid
-      );
-      if (isActive || isWarm) return;
-      hoverPrewarmTimer = window.setTimeout(() => {
-        hoverPrewarmTimer = null;
-        void invoke("prewarm_account", { providerId: targetPid, uuid }).catch(() => {});
-      }, 260);
-    });
-
-    row.addEventListener("mouseleave", clearHoverPrewarmTimer);
-    row.addEventListener("mousedown", clearHoverPrewarmTimer);
-
-    row.addEventListener("click", async (ev) => {
-      if (
-        (ev.target as HTMLElement | null)?.closest(".reorder-stack, .mob-drag-handle") ||
-        Date.now() < suppressMobileRowClickUntilMs
-      ) {
-        return;
-      }
-      clearHoverPrewarmTimer();
-      const uuid = row.dataset.switchUuid;
-      if (!uuid) return;
-      const targetPid = resolveElementProviderId(row, provider.id);
-      // Patch-dulu: baris tujuan sibuk sebelum await switch;
-      // gagal baris pulih apa adanya.
-      const selesaiSibuk = zvSibuk(row);
-      row.classList.add("switching");
-      try {
-        await openAccountSession(targetPid, uuid);
-      } finally {
-        selesaiSibuk();
-        if (row.isConnected) row.classList.remove("switching");
-      }
-    });
-  });
-
-  if (isMobilePlatform(state.platform) && modal.kind === "none" && state.conflicts.length === 0) {
-    document.querySelectorAll<HTMLButtonElement>(".mob-drag-handle").forEach((handle) => {
-      let pressTimer: number | null = null;
-      let startX = 0;
-      let startY = 0;
-      let dragActive = false;
-      let dragCancelled = false;
-      let dragRow: HTMLElement | null = null;
-      let dragParent: HTMLElement | null = null;
-      let dragPid: ProviderId | null = null;
-      let dragGrabDy = 0;
-      let dragLastY = 0;
-      let dragScrollEl: HTMLElement | null = null;
-      let dragAutoRaf: number | null = null;
-
-      const stopAutoScroll = () => {
-        if (dragAutoRaf !== null) cancelAnimationFrame(dragAutoRaf);
-        dragAutoRaf = null;
-      };
-      const findScrollParent = (el: HTMLElement): HTMLElement | null => {
-        let cur: HTMLElement | null = el.parentElement;
-        while (cur) {
-          const oy = getComputedStyle(cur).overflowY;
-          if ((oy === "auto" || oy === "scroll") && cur.scrollHeight > cur.clientHeight + 4) return cur;
-          cur = cur.parentElement;
-        }
-        return null;
-      };
-      // Satu jalur posisi drag: semua hitungan piksel layar (client),
-      // transform dibagi zoom aplikasi supaya kartu nempel persis di
-      // jari di zoom 70-150% (dulu tidak dibagi: kartu mental jauh).
-      const updateDragPosition = (y: number) => {
-        if (!dragRow || !dragParent || !dragPid) return;
-        const zoom = zevuZoomFactor();
-        const siblings = Array.from(dragParent.children).filter(
-          (el): el is HTMLElement =>
-            el instanceof HTMLElement &&
-            el.dataset.providerId === dragPid &&
-            Boolean(el.dataset.switchUuid)
-        );
-        const dragIdx = siblings.indexOf(dragRow);
-        if (dragIdx === -1) return;
-        const parentRectTop = dragParent.getBoundingClientRect().top;
-        const layoutTopClient = (el: HTMLElement) =>
-          parentRectTop + (el.offsetTop - dragParent!.offsetTop) * zoom;
-        for (let i = 0; i < siblings.length; i++) {
-          const sib = siblings[i];
-          if (sib === dragRow) continue;
-          const mid = layoutTopClient(sib) + (sib.offsetHeight * zoom) / 2;
-          const shouldSwap = (i < dragIdx && y < mid) || (i > dragIdx && y > mid);
-          if (!shouldSwap) continue;
-          const beforeRects = new Map<HTMLElement, number>();
-          siblings.forEach((el) => {
-            if (el !== dragRow) beforeRects.set(el, el.getBoundingClientRect().top);
-          });
-          if (i < dragIdx) dragParent.insertBefore(dragRow, sib);
-          else dragParent.insertBefore(dragRow, sib.nextElementSibling);
-          flipZevuSiblings(siblings.filter((el) => el !== dragRow), beforeRects);
-          break;
-        }
-        const followDy = (y - dragGrabDy - layoutTopClient(dragRow)) / zoom;
-        dragRow.style.transition = "none";
-        dragRow.style.transform = `translate3d(0, ${followDy}px, 0) scale(1.02)`;
-        dragRow.style.willChange = "transform";
-      };
-      // Auto-scroll tepi: jari diam di dekat tepi atas/bawah daftar,
-      // daftar jalan sendiri mulus (rAF, kecepatan ikut jarak ke tepi)
-      // dan posisi/swap kartu dihitung ulang tiap frame.
-      const autoScrollStep = () => {
-        dragAutoRaf = null;
-        if (!dragActive || !dragScrollEl) return;
-        const rect = dragScrollEl.getBoundingClientRect();
-        const edge = 76;
-        let dy = 0;
-        if (dragLastY < rect.top + edge) dy = -Math.ceil(((rect.top + edge - dragLastY) / edge) * 16);
-        else if (dragLastY > rect.bottom - edge) dy = Math.ceil(((dragLastY - (rect.bottom - edge)) / edge) * 16);
-        if (dy !== 0) {
-          const before = dragScrollEl.scrollTop;
-          dragScrollEl.scrollTop = before + dy / zevuZoomFactor();
-          if (dragScrollEl.scrollTop !== before) updateDragPosition(dragLastY);
-        }
-        dragAutoRaf = requestAnimationFrame(autoScrollStep);
-      };
-
-      const clearPressTimer = () => {
-        if (pressTimer !== null) {
-          window.clearTimeout(pressTimer);
-          pressTimer = null;
-        }
-      };
-
-      const finishDrag = async (commit: boolean) => {
-        clearPressTimer();
-        stopAutoScroll();
-        if (!dragActive || !dragRow || !dragParent || !dragPid) {
-          dragActive = false;
-          return;
-        }
-        dragActive = false;
-        dragRow.style.transition = "transform 240ms cubic-bezier(.22,1,.36,1)";
-        dragRow.style.transform = "";
-        const settledRow = dragRow;
-        window.setTimeout(() => { settledRow.style.transition = ""; }, 270);
-        dragRow.classList.remove("mob-dragging");
-        dragParent.classList.remove("mob-drag-active");
-        suppressMobileRowClickUntilMs = Date.now() + 350;
-
-        const pid = dragPid;
-        const siblings = Array.from(dragParent.children).filter(
-          (el): el is HTMLElement =>
-            el instanceof HTMLElement &&
-            el.dataset.providerId === pid &&
-            Boolean(el.dataset.switchUuid)
-        );
-        const orderedUuids = siblings
-          .map((el) => el.dataset.switchUuid || "")
-          .filter(Boolean);
-        const origUuids = state.accounts
-          .filter((a) => a.providerId === pid)
-          .map((a) => a.uuid);
-        dragRow = null;
-        dragParent = null;
-        dragPid = null;
-        if (
-          commit &&
-          orderedUuids.length === origUuids.length &&
-          orderedUuids.some((u, i) => u !== origUuids[i])
-        ) {
-          await callCommand("reorder_accounts", {
-            providerId: pid,
-            orderedUuids,
-          });
-        }
-      };
-
-      handle.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        ev.preventDefault();
-      });
-
-      handle.addEventListener(
-        "touchstart",
-        (ev) => {
-          if (ev.touches.length !== 1 || busy) return;
-          ev.stopPropagation();
-          const row = handle.closest<HTMLElement>("[data-switch-uuid]");
-          const parent = row?.parentElement;
-          const pid = handle.dataset.mobDragProvider as ProviderId | undefined;
-          if (!row || !parent || !pid) return;
-          dragRow = row;
-          dragParent = parent;
-          dragPid = pid;
-          dragActive = false;
-          dragCancelled = false;
-          startX = ev.touches[0].clientX;
-          startY = ev.touches[0].clientY;
-          dragLastY = startY;
-          clearPressTimer();
-          pressTimer = window.setTimeout(() => {
-            pressTimer = null;
-            if (dragCancelled || !dragRow || !dragParent) return;
-            dragActive = true;
-            dragLastY = startY;
-            dragGrabDy = dragLastY - dragRow.getBoundingClientRect().top;
-            dragScrollEl = findScrollParent(dragRow);
-            dragRow.classList.add("mob-dragging");
-            if (dragAutoRaf === null) dragAutoRaf = requestAnimationFrame(autoScrollStep);
-            dragParent.classList.add("mob-drag-active");
-            try {
-              navigator.vibrate?.(15);
-            } catch {}
-          }, 400);
-        },
-        { passive: true }
-      );
-
-      handle.addEventListener(
-        "touchmove",
-        (ev) => {
-          if (ev.touches.length !== 1) return;
-          const touch = ev.touches[0];
-          if (!dragActive) {
-            dragLastY = touch.clientY;
-            if (Math.hypot(touch.clientX - startX, touch.clientY - startY) > 8) {
-              dragCancelled = true;
-              clearPressTimer();
-            }
-            return;
-          }
-          ev.preventDefault();
-          ev.stopPropagation();
-          dragLastY = touch.clientY;
-          updateDragPosition(touch.clientY);
-        },
-        { passive: false }
-      );
-
-      handle.addEventListener("touchend", (ev) => {
-        if (dragActive) {
-          ev.stopPropagation();
-          ev.preventDefault();
-        }
-        void finishDrag(true);
-      });
-
-      handle.addEventListener("touchcancel", () => {
-        dragCancelled = true;
-        void finishDrag(false);
-      });
-    });
-  }
 
   document.querySelectorAll<HTMLButtonElement>("[data-shortcut-preset]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -24481,12 +25249,9 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
         const prevHeight = (prevCard?.getBoundingClientRect().height ?? 0) / zevuZoomFactor();
         modal.tab = nextTab;
         modal.error = undefined;
-        // Patch-dulu: tab aktif pindah frame yang sama; render
-        // mendesak menyusul frame berikut (penahan render animasi modal (520ms)
-        // tidak boleh membuat tab Skill/Peran delay)
-        // dan glitch tumpang tindih.
+        // Tab Info/Skill/Peran: swap tugas ketuk yang sama, nol
+        // double-rAF, penahan animasi modal tidak menunda tab.
         zvPatchAktif(btn, "[data-knowledge-tab]");
-        await new Promise<void>((resolve) => zvFrameBerikut(resolve));
         zvUrgent(() => render());
         if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
           const soft = ZEVU_IN;
@@ -25022,9 +25787,6 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
     void invoke("open_desktop_permission_settings", { kind: "accessibility" }).catch(() => {});
   });
 
-  document.querySelector("#desktop-control-stop-btn")?.addEventListener("click", () => {
-    void invoke("stop_desktop_control").catch(() => {});
-  });
 
   document.querySelector<HTMLInputElement>("#mcp-local-enabled")?.addEventListener("change", (ev) => {
     if (modal.kind !== "brain") return;
@@ -26263,54 +27025,6 @@ function bindEventsInner(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
-  document.querySelectorAll<HTMLElement>("[data-jump-hit-group]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const gid = btn.dataset.jumpHitGroup;
-      const msgId = btn.dataset.jumpMsgId;
-      if (!gid || !msgId) return;
-      pendingScrollMessageId = msgId;
-      desktopSearchQuery = "";
-      mobileMessagesQuery = "";
-      clearUnreadForTarget(unreadKeyForGroup(gid));
-      if (isMobilePlatform(state.platform)) {
-        viewMode = "groups";
-        mobileGroupListOpen = false;
-      }
-      await callCommand("select_group_chat", { groupId: gid });
-    });
-  });
-  document.querySelectorAll<HTMLElement>("[data-jump-hit-provider]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const pid = btn.dataset.jumpHitProvider as ProviderId | undefined;
-      const uuid = btn.dataset.jumpHitUuid;
-      const topicId = btn.dataset.jumpHitTopic;
-      const msgId = btn.dataset.jumpMsgId;
-      if (!pid || !uuid || !msgId) return;
-      pendingScrollMessageId = msgId;
-      desktopSearchQuery = "";
-      mobileMessagesQuery = "";
-      clearUnreadForTarget(unreadKeyForAccount(pid, uuid));
-      directTopicsOpen = false;
-      if (topicId) {
-        try {
-          snapshot = await invoke<ManagerSnapshot>("switch_direct_chat_topic", {
-            providerId: pid,
-            uuid,
-            topicId,
-          });
-        } catch {
-        }
-      }
-      await callCommand("switch_account", { providerId: pid, uuid });
-      if (isMobilePlatform(state.platform)) {
-        const refreshed = snapshot?.accounts.find((a) => a.providerId === pid && a.uuid === uuid);
-        const ext = (snapshot?.externalAgents ?? []).find((e) => e.id === uuid);
-        if (usesNativeDirectStage(refreshed) || ext) {
-          await setModal({ kind: "cue-auth", providerId: pid, uuid });
-        }
-      }
-    });
-  });
 
   bindChatMessageScrollTracking();
 }
@@ -26353,25 +27067,6 @@ function groupModalVisualSignature(s: ManagerSnapshot): string {
 }
 
 async function bootstrap(): Promise<void> {
-  let pointerSafetyTimer: number | null = null;
-  const setPointerActive = (active: boolean) => {
-    pointerActive = active;
-    if (pointerSafetyTimer !== null) {
-      window.clearTimeout(pointerSafetyTimer);
-      pointerSafetyTimer = null;
-    }
-    if (active) {
-      // Pemulihan: pointer tidak boleh mengunci render selamanya.
-      pointerSafetyTimer = window.setTimeout(() => setPointerActive(false), 1500);
-    }
-    if (!active && pendingRenderAfterPointer) {
-      // Beri klik kesempatan terkirim ke elemen lama dulu, baru render.
-      // Satu frame cukup (klik terkirim sebelum rAF), bukan 60ms.
-      requestAnimationFrame(() => {
-        if (!pointerActive && pendingRenderAfterPointer) render();
-      });
-    }
-  };
   // Event delegation persisten: navigasi mobile + lipat grup tidak lagi
   // di-bind ulang tiap render (ketuk paling sering, harus selalu hidup).
   // Menu tambah otomatis nutup saat mulai ngetik di kolom chat.
@@ -26397,16 +27092,12 @@ async function bootstrap(): Promise<void> {
       mobileQuickMenuOpen = false;
       mobileGroupToolsOpen = false;
       mobileGroupListOpen = true;
-      // Patch-dulu: tab aktif pindah frame yang sama.
+      // 1.0.65 pindah tab: swap di tugas ketuk yang sama. Double-rAF
+      // lama dibuang (akar tab macet: patch aktif terlukis, isi lama
+      // diam dua frame, baru loncat). Penahan animasi/scroll hanya
+      // buat render latar, zvUrgent melewatinya.
       zvPatchAktif(tabBtn, "[data-mobile-tab]");
-      // QC 9: ketukan tab Owner TIDAK pernah antre penahan animasi.
-      // Dulu pindah tab memegang penahan 640ms dan render() ketukan
-      // berikutnya ikut ditahan + jadwal latar 180ms = delay sampai
-      // ~0,8 dtk lalu layar loncat beranimasi di atas rasa diam
-      // (ghost tumpang tindih). Di Zevu asli render tab selalu
-      // langsung; penahan di sini cuma buat render latar. Render
-      // tab menyusul frame berikutnya sesudah patch aktif terlukis.
-      zvRenderBerikut();
+      zvUrgent(() => render());
       if (next === "vps") {
         void refreshVpsProfiles().then(() => { if (mobileTab === "vps") render(); });
       }
@@ -26561,19 +27252,6 @@ async function bootstrap(): Promise<void> {
   };
   document.addEventListener("click", markCheckTap, true);
   document.addEventListener("change", markCheckTap, true);
-  document.addEventListener("pointerdown", () => setPointerActive(true), true);
-  document.addEventListener("pointerup", () => setPointerActive(false), true);
-  document.addEventListener("pointercancel", () => setPointerActive(false), true);
-  document.addEventListener("touchstart", () => setPointerActive(true), {
-    capture: true,
-    passive: true,
-  });
-  document.addEventListener("touchend", () => setPointerActive(false), true);
-  document.addEventListener("touchcancel", () => setPointerActive(false), true);
-  window.addEventListener("blur", () => setPointerActive(false));
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "visible") setPointerActive(false);
-  });
   document.addEventListener(
     "compositionstart",
     () => {

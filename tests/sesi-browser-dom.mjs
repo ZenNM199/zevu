@@ -1,13 +1,16 @@
 // Uji SESI_BROWSER_SCRIPT (AccountWebActivity.kt) di Node dengan DOM
-// tiruan. Latar: 1.0.63 di HP Owner kartu browser tidak berubah sama
-// sekali -- pindai lama menolak diam-diam sebelum ganti teks jalan
-// (judul di dalam leluhur bersama = kartu utuh, guard tinggi kepala
-// >45% layar, pola judul jangkar, teks tombol harus persis).
-// Di sini script diekstrak dari source Kotlin apa adanya lalu
-// dijalankan melawan struktur video Owner + varian DOM nyata.
-// Semua varian wajib: teks jadi "Kontrol" + header rapat + wadah
-// kanvas mengisi sisa tinggi + kanvas/lapisan input tidak disentuh
-// + tidak ada simpul DOM disisipkan/dihapus.
+// tiruan. Latar 1.0.65: layout HANYA untuk panel penuh terverifikasi
+// ketat (kartu >=85% lebar + >=40% tinggi, permukaan >=65% lebar +
+// >=35% tinggi, Hentikan+Kontrol di kartu sama); kartu melayang
+// kecil di aliran chat = NOL style layout, hanya rename
+// "Kontrol browser" -> "Kontrol", sisanya persis asli Muse.
+// Panel penuh: header dua baris rapat, rantai kanvas transparan
+// justify flex-start tanpa #000/centering letterbox, border 0
+// kartu/rantai/tab, X absolute tidak diurut ulang (header yang
+// memberi padding-right sebesar X), pengamat childList saja tanpa
+// characterData/setInterval berkala. Script diekstrak dari source
+// Kotlin apa adanya lalu dijalankan melawan struktur video Owner
+// + varian DOM nyata.
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import vm from "node:vm";
@@ -128,6 +131,7 @@ function buatDokumen(isiBody) {
   const document = {
     body,
     documentElement: html,
+    contains: (lain) => html.contains(lain),
     querySelectorAll: (s) => html.querySelectorAll(s),
     createTreeWalker(akar) {
       const teks = [];
@@ -151,9 +155,17 @@ function jalankan(script, document) {
     innerHeight: 800,
     setTimeout,
     clearTimeout,
-    setInterval: () => 0,
+    __intervalCalls: 0,
+    __observerOptions: [],
+    setInterval: () => { sandbox.__intervalCalls++; return 0; },
     addEventListener: () => {},
-    MutationObserver: class { observe() {} },
+    getComputedStyle: (el) => ({
+      position: el.style.getPropertyValue("position") || "static",
+    }),
+    MutationObserver: class {
+      observe(target, options) { sandbox.__observerOptions.push(options); }
+      disconnect() {}
+    },
     NodeFilter: { SHOW_TEXT: 4 },
     Node: { DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_FOLLOWING: 4 },
     visualViewport: undefined,
@@ -204,6 +216,17 @@ function periksaUmum(nama, ctx) {
     && gaya(wadah, "margin") === "0");
   ok(`${nama}: letterbox isi sisa tinggi`,
     gaya(letterbox, "flex") === "1 1 auto" && gaya(letterbox, "min-height") === "0");
+  ok(`${nama}: rantai transparan tanpa #000, justify flex-start, border 0`,
+    gaya(wadah, "background-color") === "transparent"
+    && gaya(letterbox, "background-color") === "transparent"
+    && gaya(letterbox, "justify-content") === "flex-start"
+    && gaya(wadah, "border") === "0" && gaya(letterbox, "border") === "0"
+    && gaya(kartu, "border") === "0"
+    && !/000/.test(wadah.style.cssText + letterbox.style.cssText));
+  const tabEl = kartu.querySelector("nav");
+  if (tabEl) ok(`${nama}: tab border 0 + transparan`,
+    gaya(tabEl, "border") === "0"
+    && gaya(tabEl, "background-color") === "transparent");
   ok(`${nama}: kanvas tidak disentuh`, canvas.style.cssText === "width: 390px;");
   ok(`${nama}: lapisan input tidak disentuh`,
     input.style.cssText === "position: absolute; inset: 0;");
@@ -435,27 +458,131 @@ for (const [nama, isiKontrol] of [
   ok("v7: style wadah pulih", wadah.style.cssText === "margin-top: 40px;");
 }
 
-// Varian 8: kartu pratinjau kecil di aliran chat -- kepala rapat,
-// teks pendek, tapi TIDAK dipaksa full layar.
+// Varian 8: kartu pratinjau kecil di aliran chat -- NOL layout,
+// hanya rename; semua style persis asli Muse.
 {
   const henti = tombol("Hentikan");
   const kontrol = tombol("Kontrol browser");
-  const blokJudul = el("div", R(350, 40, 300),
-    [el("h2", R(140, 24, 308), ["Sesi browser"])]);
-  const barisAksi = el("div", R(350, 56, 344), [henti, kontrol]);
+  const judul = el("h2", R(140, 24, 308), ["Sesi browser"]);
+  const blokJudul = el("div", { ...R(350, 40, 300), style: "padding: 12px;" },
+    [judul]);
+  const barisAksi = el("div", { ...R(350, 56, 344), style: "padding: 8px;" },
+    [henti, kontrol]);
   const kepala = el("header", R(350, 100, 300), [blokJudul, barisAksi]);
   const canvas = el("canvas", { ...R(350, 120, 444), style: "width: 350px;" });
   const wadah = el("div", R(350, 140, 424), [canvas]);
-  const kartu = el("section", R(350, 264, 300), [kepala, wadah]);
+  const kartu = el("section", { ...R(350, 264, 300), style: "margin: 8px;" },
+    [kepala, wadah]);
   const document = buatDokumen([kartu]);
   jalankan(scriptBaru, document);
-  ok("v8 pratinjau kecil: teks jadi Kontrol",
+  ok("v8 kartu kecil: teks jadi Kontrol",
     kontrol.textContent.trim() === "Kontrol");
-  ok("v8 pratinjau kecil: tidak dipaksa full layar",
-    gaya(kartu, "height") === "");
-  ok("v8 pratinjau kecil: header rapat",
-    gaya(barisAksi, "padding") === "4px 12px 8px");
-  ok("v8 pratinjau kecil: kanvas utuh", canvas.style.cssText === "width: 350px;");
+  ok("v8 kartu kecil: NOL layout (style semua persis asli)",
+    kartu.style.cssText === "margin: 8px;"
+    && kepala.style.cssText === ""
+    && blokJudul.style.cssText === "padding: 12px;"
+    && barisAksi.style.cssText === "padding: 8px;"
+    && wadah.style.cssText === "" && henti.style.cssText === ""
+    && kontrol.style.cssText === "" && judul.style.cssText === "");
+  ok("v8 kartu kecil: judul tidak disusun ulang",
+    judul.textContent === "Sesi browser");
+  ok("v8 kartu kecil: kanvas utuh", canvas.style.cssText === "width: 350px;");
+}
+
+// Varian 9: kartu melayang kecil (82% lebar, 37% tinggi) dengan
+// judul/status terpotong ala Muse ("Bro.../Ke...") -- tidak
+// disusun ulang sama sekali, hanya rename Kontrol.
+{
+  const henti = tombol("Hentikan");
+  const kontrol = tombol("Kontrol browser");
+  const tutup = tombol("×", { ...R(36, 36, 308),
+    style: "position: absolute; top: 8px; right: 8px;" });
+  const judul = el("h2", R(90, 24, 308), ["Bro..."]);
+  const status = el("p", R(80, 20, 308), ["Ke..."]);
+  const kepala = el("header", { ...R(320, 64, 300), style: "padding: 10px;" },
+    [judul, status, henti, kontrol, tutup]);
+  const canvas = el("canvas", { ...R(300, 150, 380), style: "width: 300px;" });
+  const wadah = el("div", { ...R(320, 180, 364), style: "background: #111;" },
+    [canvas]);
+  const kartu = el("section", { ...R(320, 300, 300),
+    style: "border-radius: 16px; margin: 12px;" }, [kepala, wadah]);
+  const document = buatDokumen([el("div", R(390, 800, 0), [kartu])]);
+  const sebelum = hitungSimpul(document.documentElement);
+  jalankan(scriptBaru, document);
+  ok("v9 melayang kecil: teks jadi Kontrol",
+    kontrol.textContent.trim() === "Kontrol");
+  ok("v9 melayang kecil: NOL layout, persis asli Muse",
+    kartu.style.cssText === "border-radius: 16px; margin: 12px;"
+    && kepala.style.cssText === "padding: 10px;"
+    && wadah.style.cssText === "background: #111;"
+    && tutup.style.cssText === "position: absolute; top: 8px; right: 8px;"
+    && henti.style.cssText === "" && kontrol.style.cssText === ""
+    && judul.style.cssText === "" && status.style.cssText === "");
+  ok("v9 melayang kecil: Bro.../Ke... tidak disusun ulang",
+    judul.textContent === "Bro..." && status.textContent === "Ke...");
+  ok("v9 melayang kecil: simpul utuh",
+    hitungSimpul(document.documentElement) === sebelum);
+}
+
+// Varian 10: panel penuh tapi permukaan kecil (<65% lebar) --
+// gerbang ketat menolak layout, hanya rename.
+{
+  const henti = tombol("Hentikan");
+  const kontrol = tombol("Kontrol browser");
+  const blokJudul = el("div", R(390, 40, 40),
+    [el("h2", R(140, 24, 48), ["Sesi browser"])]);
+  const barisAksi = el("div", R(390, 56, 84), [henti, kontrol]);
+  const kepala = el("header", R(390, 100, 40), [blokJudul, barisAksi]);
+  const canvas = el("canvas", { ...R(200, 420, 300), style: "width: 200px;" });
+  const wadah = el("div", R(390, 500, 240), [canvas]);
+  const kartu = el("section", { ...R(390, 760, 40), style: "margin: 0 8px;" },
+    [kepala, wadah]);
+  const document = buatDokumen([kartu]);
+  jalankan(scriptBaru, document);
+  ok("v10 permukaan kecil: teks jadi Kontrol",
+    kontrol.textContent.trim() === "Kontrol");
+  ok("v10 permukaan kecil: NOL layout",
+    kartu.style.cssText === "margin: 0 8px;" && kepala.style.cssText === ""
+    && wadah.style.cssText === "" && kontrol.style.cssText === "");
+}
+
+// Varian 11: panel penuh, X absolute di pojok -- X tidak direorder,
+// panah in-flow yang terdorong kanan, header padding-right
+// sebesar X (12 + 40 + 8 = 60px).
+{
+  const henti = tombol("Hentikan");
+  const kontrol = tombol("Kontrol browser");
+  const tutup = tombol("×", { ...R(40, 40, 48),
+    style: "position: absolute; top: 8px; right: 8px;" });
+  const panah = tombol("↗", R(40, 40, 100));
+  const judul = el("h2", R(140, 24, 48), ["Sesi browser"]);
+  const status = el("p", R(180, 20, 76), ["Mengerjakan · pr.social"]);
+  const blokJudul = el("div", { ...R(390, 64, 40), style: "padding: 16px;" },
+    [judul, status]);
+  const barisAksi = el("div", { ...R(390, 56, 104), style: "padding: 8px 16px;" },
+    [henti, kontrol, panah]);
+  const kepala = el("header", R(390, 120, 40), [blokJudul, barisAksi, tutup]);
+  const { wadah, letterbox, canvas, input } = kanvasBlok();
+  const kartu = el("section", R(390, 760, 40), [kepala, tabBar(), wadah]);
+  const document = buatDokumen([el("div", R(390, 800, 0), [kartu])]);
+  const sebelum = hitungSimpul(document.documentElement);
+  const ctx = jalankan(scriptBaru, document);
+  periksaUmum("v11 X absolute", { kontrol, kartu, wadah, letterbox,
+    canvas, input, sebelum, document });
+  ok("v11: X absolute tidak direorder/digeser",
+    tutup.style.cssText === "position: absolute; top: 8px; right: 8px;"
+    && gaya(tutup, "order") === "" && gaya(tutup, "margin-left") === "");
+  ok("v11: panah in-flow terdorong kanan",
+    gaya(panah, "margin-left") === "auto"
+    && Number(gaya(panah, "order")) > Number(gaya(kontrol, "order")));
+  ok(`v11: padding-right header sebesar X (kepala=${gaya(kepala,"padding-right")} blokJudul=${gaya(blokJudul,"padding-right")})`,
+    gaya(kepala, "padding-right") === "60px");
+  ok("v11: judul min-width 0", gaya(judul, "min-width") === "0");
+  ok("v11: pengamat childList saja, tanpa characterData/interval",
+    ctx.__intervalCalls === 0
+    && ctx.__observerOptions.length > 0
+    && ctx.__observerOptions.every((o) => o.childList === true
+      && !o.characterData));
 }
 
 // Info pembanding: script lama dari git HEAD (kalau masih versi lama)

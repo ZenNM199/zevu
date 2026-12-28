@@ -169,6 +169,17 @@ class AccountWebActivity : AppCompatActivity() {
     private var judulSebelumPindah: CharSequence = ""
     private var pindahGen: Int = 0
     private var mainWebView: WebView? = null
+    // Swap atomik 1.0.65: halaman lama tetap tampil padat selagi
+    // halaman tujuan memuat INVISIBLE di belakangnya; keduanya
+    // bertukar sekali saat tujuan commit + visual state sampai
+    // layar, lalu halaman lama diparkir. Hanya untuk pindah
+    // direct->direct; jalur proxy/VPS/WireGuard tetap fail-closed
+    // (halaman lama dilepas seketika, tidak pernah tampil di bawah
+    // proxy akun lain). tampilGen membatalkan callback swap basi
+    // dari bind yang sudah digantikan ketukan berikutnya.
+    private var halamanLama: WebView? = null
+    private var halamanLamaSpec: AndroidAccountSessionSpec? = null
+    private var tampilGen: Int = 0
     private var committedAuthority: String? = null
     private var popupWebView: WebView? = null
     private var mainInputEnabled: Boolean = false
@@ -1350,7 +1361,12 @@ class AccountWebActivity : AppCompatActivity() {
                 if (window.__zevuSesiBrowser) { window.__zevuSesiBrowser(); return; }
                 var asli = new WeakMap();
                 var disentuh = [];
-                var hilang = 0;
+                // Pasangan tombol yang sedang dijaga + keadaan panel
+                // penuhnya. Pengamat berhenti memindai sesudah
+                // pasangan ketemu (lihat aturPengamat di bawah).
+                var pasanganAktif = null;
+                var panelAktif = false;
+                var pengamat = null;
                 function teks(el) {
                   return ((el && el.textContent) || '').replace(/\s+/g, ' ').trim();
                 }
@@ -1459,6 +1475,29 @@ class AccountWebActivity : AppCompatActivity() {
                 function kotak(el) {
                   try { return el.getBoundingClientRect(); }
                   catch (e) { return { width: 0, height: 0, top: 0, left: 0 }; }
+                }
+                function posisi(el) {
+                  var sebaris = el.style && el.style.getPropertyValue('position');
+                  if (sebaris) return sebaris;
+                  try {
+                    return (window.getComputedStyle
+                      ? getComputedStyle(el).position : '') || '';
+                  } catch (e) { return ''; }
+                }
+                // Permukaan remote = kanvas/video/iframe TERBESAR di
+                // kartu, bukan yang pertama ketemu (ikon video kecil
+                // tidak boleh jadi penentu panel penuh).
+                function permukaanTerbesar(wadah) {
+                  if (!wadah) return null;
+                  var daftar = wadah.querySelectorAll('canvas,video,iframe');
+                  var terbaik = null, luas = -1;
+                  for (var i = 0; i < daftar.length; i++) {
+                    var k = kotak(daftar[i]);
+                    if (k.width * k.height > luas) {
+                      luas = k.width * k.height; terbaik = daftar[i];
+                    }
+                  }
+                  return terbaik;
                 }
                 // Kenali tombol dari teks/aria-label/title: persis
                 // maupun contains (ikon + teks, span anak). Pasangan
@@ -1570,18 +1609,23 @@ class AccountWebActivity : AppCompatActivity() {
                   try { pasangan = cariPasangan(); } catch (e) { return; }
                   var henti = pasangan.henti, kontrol = pasangan.kontrol;
                   if (!henti && !kontrol) {
-                    if (disentuh.length && ++hilang >= 2) { pulihkanSemua(); hilang = 0; }
+                    // Kartu hilang: style dipulihkan persis, pengamat
+                    // balik mencari di seluruh dokumen.
+                    if (disentuh.length) pulihkanSemua();
+                    pasanganAktif = null; panelAktif = false;
+                    aturPengamat(null);
                     return;
                   }
-                  hilang = 0;
                   // 1) Teks duluan, terpisah dari layout: kegagalan
                   // layout tidak boleh menggagalkan "Kontrol".
                   if (kontrol) try { pendekkan(kontrol); } catch (e) {}
                   var vw = innerWidth, vh = innerHeight;
                   if (!vw || !vh) return;
-                  // 2) Kartu + permukaan remote. Tidak ketemu bukan
-                  // alasan berhenti: kepala tetap dirapatkan.
-                  var kartu = null, permukaan = null;
+                  // 2) Kartu + permukaan remote: naik leluhur sampai
+                  // ketemu yang lolos gerbang panel penuh ketat di
+                  // bawah; kandidat longgar cuma disimpan buat
+                  // lingkup pengamat, tidak pernah di-layout.
+                  var kartu = null, permukaan = null, kandidat = null;
                   try {
                     var awal = kontrol || henti;
                     for (var el = awal.parentElement, langkah = 0;
@@ -1590,27 +1634,52 @@ class AccountWebActivity : AppCompatActivity() {
                          el = el.parentElement, langkah++) {
                       if (henti && kontrol && !el.contains(henti)) continue;
                       var k = kotak(el);
-                      if (k.width < vw * 0.6) continue;
-                      var calon = el.querySelector('canvas,video,iframe');
-                      if (calon && k.height >= vh * 0.25) {
+                      var calon = permukaanTerbesar(el);
+                      if (!kandidat && calon) kandidat = el;
+                      if (!calon) continue;
+                      var kp = kotak(calon);
+                      if (k.width >= vw * 0.85 && k.height >= vh * 0.4
+                          && kp.width >= vw * 0.65 && kp.height >= vh * 0.35) {
                         kartu = el; permukaan = calon; break;
                       }
-                      if (!kartu && k.height >= vh * 0.25) kartu = el;
                     }
                     if (!kartu) {
-                      var bersama0 = leluhurBersama(henti, kontrol);
-                      kartu = (bersama0 && bersama0 !== document.body)
-                        ? bersama0 : awal.parentElement;
+                      kartu = kandidat;
+                      if (!kartu) {
+                        var bersama0 = leluhurBersama(henti, kontrol);
+                        kartu = (bersama0 && bersama0 !== document.body)
+                          ? bersama0 : awal.parentElement;
+                      }
+                      permukaan = permukaanTerbesar(kartu);
                     }
-                    if (kartu && !permukaan)
-                      permukaan = kartu.querySelector('canvas,video,iframe');
                   } catch (e) {}
                   if (!kartu) return;
                   var kotakKartu = kotak(kartu);
-                  var panelPenuh = kotakKartu.width >= vw * 0.85
+                  var kotakPermukaan = permukaan ? kotak(permukaan)
+                    : { width: 0, height: 0 };
+                  // Gerbang panel penuh KETAT (1.0.65): layout hanya
+                  // bila kartu >=85% lebar + >=40% tinggi layar,
+                  // permukaan >=65% lebar + >=35% tinggi, dan
+                  // Hentikan+Kontrol di kartu yang sama. Di luar
+                  // itu NOL style layout -- kartu melayang kecil di
+                  // aliran chat kembali persis asli Muse, hanya
+                  // rename Kontrol yang jalan.
+                  var panelPenuh = !!(henti && kontrol && permukaan
+                    && kartu.contains(henti) && kartu.contains(kontrol)
+                    && kotakKartu.width >= vw * 0.85
                     && kotakKartu.height >= vh * 0.4
                     && kotakKartu.top >= -vh * 0.1
-                    && kotakKartu.top < vh * 0.55;
+                    && kotakKartu.top < vh * 0.55
+                    && kotakPermukaan.width >= vw * 0.65
+                    && kotakPermukaan.height >= vh * 0.35);
+                  pasanganAktif = (henti && kontrol)
+                    ? { henti: henti, kontrol: kontrol } : null;
+                  panelAktif = panelPenuh;
+                  aturPengamat(pasanganAktif ? kartu : null);
+                  if (!panelPenuh) {
+                    if (disentuh.length) pulihkanSemua();
+                    return;
+                  }
                   // 3) Judul/status opsional.
                   var judul = null, status = null;
                   try {
@@ -1678,10 +1747,15 @@ class AccountWebActivity : AppCompatActivity() {
                   } catch (e) {}
                   // Tombol lain di kepala (tutup, panah): sebelum
                   // permukaan, di luar rantai wadah, ukuran tombol.
-                  var lain = [];
+                  // Tombol absolute/fixed TIDAK ikut diurut ulang:
+                  // X melayang memang dipasang Muse di pojok, dan
+                  // menggesernya lewat order/margin cuma merusak
+                  // posisinya. Lebarnya dicatat buat padding-right
+                  // header supaya judul/tombol tidak tertimpa X.
+                  var lain = [], lebarMelayang = 0;
                   try {
                     var semuaTombol = kartu.querySelectorAll('button,[role="button"]');
-                    for (var i = 0; i < semuaTombol.length && lain.length < 4; i++) {
+                    for (var i = 0; i < semuaTombol.length; i++) {
                       var b = semuaTombol[i];
                       if (b === henti || b === kontrol) continue;
                       if (rantai.some(function (w) { return w.contains(b); })) continue;
@@ -1690,7 +1764,16 @@ class AccountWebActivity : AppCompatActivity() {
                           & Node.DOCUMENT_POSITION_PRECEDING)) continue;
                       var kb = kotak(b);
                       if (kb.height > 72 || kb.width > vw * 0.5) continue;
-                      lain.push(b);
+                      var pos = posisi(b);
+                      if (pos === 'absolute' || pos === 'fixed') {
+                        var labelB = sumberLabel(b).join(' ');
+                        if (/^[×✕xX]$/.test(teks(b))
+                            || /tutup|close/i.test(labelB))
+                          lebarMelayang = Math.max(lebarMelayang,
+                            Math.round(kb.width) || 36);
+                        continue;
+                      }
+                      if (lain.length < 4) lain.push(b);
                     }
                   } catch (e) {}
                   // Tombol beda blok langsung di kartu (leluhur
@@ -1718,7 +1801,7 @@ class AccountWebActivity : AppCompatActivity() {
                   // 4) Kartu full layar.
                   try {
                     var gayaKartu = [['margin', '0'], ['padding', '0'],
-                      ['width', '100%'], ['max-width', 'none'],
+                      ['width', '100%'], ['max-width', 'none'], ['border', '0'],
                       ['border-radius', '0'], ['box-sizing', 'border-box'],
                       ['min-height', '0']];
                     if (pakaiGrid) {
@@ -1831,6 +1914,20 @@ class AccountWebActivity : AppCompatActivity() {
                       }
                     }
                   } catch (e) {}
+                  // X melayang tidak digeser; header yang memberi
+                  // ruang sebesar X di kanan supaya judul/status/
+                  // tombol tidak tertimpa pojoknya.
+                  try {
+                    if (lebarMelayang > 0) {
+                      // Baris judul yang diberi ruang (X di pojok
+                      // atas), bukan baris tombol di bawahnya.
+                      var targetPad = blokJudul || blokStatus || kepala
+                        || blokKontrol || blokHenti;
+                      if (targetPad && targetPad !== kartu)
+                        pasang(targetPad, [['padding-right',
+                          (12 + lebarMelayang + 8) + 'px']]);
+                    }
+                  } catch (e) {}
                   // 6) Tombol: Hentikan, Kontrol, tutup/panah kanan.
                   try {
                     var wadahAksi = kepala || blokKontrol || blokHenti;
@@ -1886,18 +1983,24 @@ class AccountWebActivity : AppCompatActivity() {
                       }
                     });
                   } catch (e) {}
-                  // 7) Wadah kanvas mengisi sisa tinggi: celah hitam
-                  // di atas halaman hilang, permukaan tidak disentuh.
+                  // 7) Wadah kanvas mengisi sisa tinggi, permukaan
+                  // tidak disentuh. Latar #000 + centering rantai
+                  // lama DIBUANG (akar letterbox hitam): latar
+                  // transparan, border 0, permukaan mulai dari atas
+                  // (justify flex-start), bukan melayang di tengah
+                  // bidang hitam.
                   try {
                     rantai.forEach(function (wadah, idx) {
                       var gayaWadah = [['display', 'flex'],
                         ['flex-direction', 'column'], ['flex', '1 1 auto'],
                         ['min-height', '0'], ['min-width', '0'],
                         ['width', '100%'], ['margin', '0'], ['padding', '0'],
-                        ['border-radius', '0'], ['box-sizing', 'border-box'],
-                        ['background-color', '#000'], ['order', '5']];
+                        ['border', '0'], ['border-radius', '0'],
+                        ['box-sizing', 'border-box'],
+                        ['background-color', 'transparent'], ['order', '5']];
                       if (idx === 0) gayaWadah.push(
-                        ['align-items', 'center'], ['justify-content', 'center']);
+                        ['align-items', 'center'],
+                        ['justify-content', 'flex-start']);
                       pasang(wadah, gayaWadah);
                     });
                     if (rantaiTop && rantaiTop !== permukaan) {
@@ -1914,6 +2017,7 @@ class AccountWebActivity : AppCompatActivity() {
                         ['align-items', 'center'], ['gap', '6px'],
                         ['flex', '0 0 auto'], ['width', '100%'],
                         ['margin', '0'], ['padding', '4px 12px'],
+                        ['border', '0'], ['background-color', 'transparent'],
                         ['box-sizing', 'border-box'], ['order', '4'],
                         ['overflow-x', 'auto'], ['overflow-y', 'hidden']]);
                       if (pakaiGrid) pasang(bagian,
@@ -1935,14 +2039,40 @@ class AccountWebActivity : AppCompatActivity() {
                   if (jadwal) return;
                   jadwal = setTimeout(function () { jadwal = null; pindai(); }, 120);
                 }
-                try {
-                  new MutationObserver(jadwalkan).observe(document.documentElement,
-                    { childList: true, characterData: true, subtree: true });
-                } catch (e) {}
-                // Penjaga pelan: React bisa menimpa style/teks tanpa
-                // mutasi anak yang tertangkap, dan tinggi layar
-                // berubah saat keyboard/zoom/orientasi berubah.
-                setInterval(pindai, 1500);
+                // Pengamat childList SAJA (characterData + pindai
+                // berkala 1500 ms lama dibuang: streaming chat
+                // memicu mutasi teks terus-menerus dan pindai
+                // berkala membakar main thread selamanya).
+                // Sesudah pasangan tombol ketemu pengamat berhenti
+                // memindai dan lingkupnya menyempit ke kartu:
+                // callback-nya cuma cek pasangan masih di dokumen;
+                // pindai jalan lagi hanya kalau node tombol
+                // diganti/hilang, atau kartu kecil berubah isi
+                // (mungkin membesar jadi panel penuh). Resize/
+                // orientasi/visualViewport tetap memicu pindai
+                // karena gerbang panel bergantung ukuran layar.
+                function aturPengamat(kartu) {
+                  try {
+                    if (!pengamat) pengamat = new MutationObserver(function () {
+                      if (pasanganAktif
+                          && document.contains(pasanganAktif.henti)
+                          && document.contains(pasanganAktif.kontrol)) {
+                        if (!panelAktif) jadwalkan();
+                        return;
+                      }
+                      pasanganAktif = null; panelAktif = false;
+                      aturPengamat(null);
+                      jadwalkan();
+                    });
+                    pengamat.disconnect();
+                    var lingkup = kartu
+                      ? (kartu.parentElement || kartu)
+                      : document.documentElement;
+                    if (lingkup) pengamat.observe(lingkup,
+                      { childList: true, subtree: true });
+                  } catch (e) {}
+                }
+                aturPengamat(null);
                 addEventListener('resize', jadwalkan);
                 addEventListener('orientationchange', jadwalkan);
                 if (window.visualViewport)
@@ -3605,9 +3735,11 @@ class AccountWebActivity : AppCompatActivity() {
             addView(loadingSub)
             // Kerangka halaman, bukan layar hitam kosong: tiga batang
             // tenang sewarna permukaan tema di bawah kabar memuat.
-            // Halaman aslinya memuat DI DEPAN (WebView tembus pandang
-            // sampai cat pertama), jadi kerangka ini cuma yang kelihatan
-            // selagi cat pertama belum datang.
+            // Halaman tujuan memuat INVISIBLE di belakang kerangka
+            // ini (atau di belakang halaman lama yang masih tampil)
+            // sampai commit + visual state, baru swap sekali --
+            // tidak ada lagi reveal-dini transparan yang membuat
+            // chat datang bertahap tumpang tindih.
             listOf(250 to 14, 290 to 14, 190 to 14).forEachIndexed { i, (w, h) ->
                 addView(View(this@AccountWebActivity).apply {
                     background = GradientDrawable().apply {
@@ -4704,14 +4836,16 @@ class AccountWebActivity : AppCompatActivity() {
         }, "vps-page-recover").apply { isDaemon = true; start() }
     }
 
-    /** Ketuk akun = tujuan langsung tampil (QC HP 19 Des 2026).
-     *  Lembar sudah nutup seketika di ketukan; di sini nama tujuan
-     *  naik ke header dan kerangka memuatnya tampil, halaman lama
-     *  disembunyikan tapi TIDAK dibuang (kegagalan memulihkannya,
-     *  bind yang berhasil memarkir/menghancurkannya seperti biasa).
-     *  Header tetap hidup: lembar bisa dibuka lagi dan akun lain
-     *  diketuk selagi yang ini memuat, ketukan terbaru menang.
-     *  Jaring 15 detik hanya menilai ketukannya sendiri. */
+    /** Ketuk akun = nama tujuan langsung naik ke header (QC HP
+     *  19 Des 2026), tapi halaman lama TETAP tampil padat sampai
+     *  halaman tujuan commit (swap atomik 1.0.65): menyembunyikan
+     *  halaman lama di ketukan cuma mengganti chat yang sedang
+     *  dibaca dengan kerangka memuat, lalu chat tujuan datang
+     *  bertahap di atasnya. Kerangka memuat hanya tampil kalau
+     *  memang belum ada halaman yang tampil. Header tetap hidup:
+     *  lembar bisa dibuka lagi dan akun lain diketuk selagi yang
+     *  ini memuat, ketukan terbaru menang. Jaring 15 detik hanya
+     *  menilai ketukannya sendiri. */
     private fun tampilkanTujuanPindah(acc: SwitcherAccount) {
         // Ganti akun dari halaman terkunci memang harus bisa: kartu
         // kunci akun lama minggir, kerangka tujuan yang tampil.
@@ -4729,10 +4863,16 @@ class AccountWebActivity : AppCompatActivity() {
         loadingSub.text = AccountSessionLanguage.text(
             "Halaman akun ini dimuat di sini. Anda dapat berpindah lagi kapan pun.",
             "This account's page loads here. You can switch again at any time.")
-        mainWebView?.visibility = View.INVISIBLE
-        loadingPanel.animate().cancel(); loadingPanel.alpha = 1f
-        loadingPanel.visibility = View.VISIBLE
-        loadingPanel.bringToFront()
+        // Halaman lama tidak di-INVISIBLE-kan dan kerangka memuat
+        // tidak menutupinya: yang Owner lihat tetap chat lama
+        // utuh sampai swap atomik ke tujuan yang sudah commit.
+        if (mainWebView?.visibility != View.VISIBLE) {
+            loadingPanel.animate().cancel(); loadingPanel.alpha = 1f
+            loadingPanel.visibility = View.VISIBLE
+            loadingPanel.bringToFront()
+        } else {
+            loadingPanel.visibility = View.GONE
+        }
         uiHandler.postDelayed({
             if (gen == pindahGen && tujuanPindah === acc) {
                 AccountSwitcherState.clearPending()
@@ -4753,27 +4893,93 @@ class AccountWebActivity : AppCompatActivity() {
         kunciJalur?.lanjut()
     }
 
-    /** Halaman tampil sejak mulai dimuat, seperti tab baru Chrome.
-     *  Dulu WebView INVISIBLE sampai onPageCommitVisible + Rust
-     *  menulis store + panggilan plugin judul: di video Owner itu
-     *  1,0-2,6 detik layar "Memuat…" padahal halamannya sudah
-     *  mengecat di belakang. Profil sudah diverifikasi sebelum
-     *  loadUrl, rute sudah dikonfirmasi gerbang, navigasi bingkai
-     *  utama tetap dijaga shouldOverrideUrlLoading, dan verifikasi
-     *  commit tetap jalan (gagal = ditutup). Yang berubah cuma
-     *  Owner melihat halamannya datang, bukan menunggu izin kita.
-     *  Giliran Room Chat tidak disentuh. */
-    private fun tampilkanHalamanMemuat(wv: WebView, spec: AndroidAccountSessionSpec) {
-        if (spec.groupTurn) return
-        wv.setBackgroundColor(Color.TRANSPARENT)
+    /** Lepas halaman lama sesudah swap (atau saat bind gagal /
+     *  activity hancur): diparkir hangat kalau direct + reusable,
+     *  selain itu dihancurkan. Listener/jembatan dilepas dulu
+     *  supaya halaman parkir tidak menunjuk activity ini. */
+    private fun lepasHalamanLama(parkir: Boolean) {
+        val lama = halamanLama ?: return
+        val specLama = halamanLamaSpec
+        halamanLama = null
+        halamanLamaSpec = null
+        lama.clearFocus()
+        lama.setOnTouchListener(null)
+        lama.setDownloadListener(null)
+        lama.removeJavascriptInterface(ANDROID_DOWNLOAD_BRIDGE_NAME)
+        lama.removeJavascriptInterface("__zevuKanvasBridge")
+        lama.webChromeClient = null
+        lama.visibility = View.INVISIBLE
+        (lama.parent as? ViewGroup)?.removeView(lama)
+        if (parkir && specLama != null && specLama.proxyUrl.isNullOrBlank() &&
+            specLama.vpsSocksPort <= 0 && RecentAccountPages.isReusable(lama, specLama)
+        ) {
+            RecentAccountPages.park(lama, specLama)
+        } else {
+            runCatching { lama.stopLoading() }
+            lama.destroy()
+        }
+    }
+
+    /** Swap atomik sekali jalan: halaman tujuan yang sudah siap
+     *  tampil padat, kerangka memuat hilang, halaman lama
+     *  diparkir -- semua di frame yang sama, tanpa fade dan tanpa
+     *  dua permukaan kelihatan bergantian. Dipanggil dari commit
+     *  + visual state, dari halaman hangat yang langsung siap,
+     *  dan dari revealCommittedSession Rust; yang kedua dan
+     *  seterusnya tidak mengubah apa pun. */
+    private fun tampilkanHalamanSiap(wv: WebView, spec: AndroidAccountSessionSpec) {
+        if (mainWebView !== wv || currentSpec !== spec) return
+        val sudahTampil = wv.visibility == View.VISIBLE && halamanLama == null &&
+            loadingPanel.visibility != View.VISIBLE
+        // Latar padat sewarna tema, tidak pernah TRANSPARENT:
+        // reveal-dini transparan lama adalah akar layar hitam +
+        // chat bertahap tumpang tindih (dibuang 1.0.65).
+        wv.setBackgroundColor(
+            if (AccountSessionTheme.dark) Color.rgb(17, 19, 21) else Color.WHITE)
         wv.visibility = View.VISIBLE
-        wv.isFocusable = !kunciJalurAktif()
-        wv.isFocusableInTouchMode = !kunciJalurAktif()
-        mainInputEnabled = true
-        mainWebContainer.bringToFront()
+        loadingPanel.animate().cancel()
+        loadingPanel.visibility = View.GONE
+        loadingPanel.alpha = 1f
+        lepasHalamanLama(parkir = true)
+        if (!spec.groupTurn) {
+            wv.isFocusable = !kunciJalurAktif()
+            wv.isFocusableInTouchMode = !kunciJalurAktif()
+            mainInputEnabled = true
+        }
         // Halaman yang baru datang tidak boleh menimpa kartu kunci.
         kunciJalur?.segarkanWadah()
         perbaruiChipGulir()
+        if (!sudahTampil && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            startIdentityProbeLoop(spec)
+        }
+    }
+
+    /** Muatan dingin/reload tema: WebView tetap INVISIBLE di
+     *  belakang kerangka memuat (atau halaman lama yang masih
+     *  tampil) sampai onPageCommitVisible, lalu postVisualState
+     *  Callback memastikan cat pertamanya benar-benar sampai
+     *  layar sebelum swap sekali. Jaring 600 ms hanya kalau
+     *  callback visual ditahan sistem untuk view INVISIBLE --
+     *  swap-nya tetap sekali, dijaga tampilGen + keadaan tampil. */
+    private fun jadwalTampilSesudahCommit(
+        wv: WebView, spec: AndroidAccountSessionSpec, gen: Int,
+    ) {
+        if (spec.groupTurn) return
+        var sudah = false
+        fun swapSekali() {
+            if (sudah || gen != tampilGen) return
+            sudah = true
+            tampilkanHalamanSiap(wv, spec)
+        }
+        uiHandler.postDelayed({ swapSekali() }, 600L)
+        runCatching {
+            wv.postVisualStateCallback(gen.toLong(),
+                object : WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) {
+                        uiHandler.post { swapSekali() }
+                    }
+                })
+        }.onFailure { swapSekali() }
     }
 
     /** Pilihan Kanvas Utuh (bawaan) / Kanvas Besar, diingat antar
@@ -5099,8 +5305,24 @@ class AccountWebActivity : AppCompatActivity() {
         kunciJalur?.akunBerganti()
         tujuanPindah = null
         pindahGen++
-        releaseSessionViews(keepPage = true)
-        if (!spec.proxyUrl.isNullOrBlank()) RecentAccountPages.discardAll()
+        val gen = ++tampilGen
+        // Parkir diambil SEBELUM panel Memuat diputuskan (1.0.65):
+        // halaman hangat + tema sama = nol Memuat, langsung tampil
+        // swap atomik. Jalur proxy/VPS/WireGuard fail-closed:
+        // parkir direct dibuang semua dan halaman lama tidak
+        // dipertahankan tampil di bawah proxy akun lain.
+        val langsung = spec.proxyUrl.isNullOrBlank() && spec.vpsSocksPort <= 0
+        if (!langsung) RecentAccountPages.discardAll()
+        AccountSessionTheme.init(this)
+        val cached = if (langsung) RecentAccountPages.take(this, spec) else null
+        val hangatSiap = cached != null && !cached.url.isNullOrBlank() &&
+            (cached.tag as? Boolean) == AccountSessionTheme.dark
+        val specLama = currentSpec
+        val pertahankanLama = langsung && !spec.groupTurn &&
+            specLama != null && !specLama.groupTurn &&
+            specLama.proxyUrl.isNullOrBlank() && specLama.vpsSocksPort <= 0 &&
+            mainWebView?.visibility == View.VISIBLE && !kunciJalurAktif()
+        releaseSessionViews(keepPage = true, pertahankanTampil = pertahankanLama)
 
         currentSpec = spec
         tunnelRecoverCycles = 0; tunnelGiveUpShown = false
@@ -5116,8 +5338,13 @@ class AccountWebActivity : AppCompatActivity() {
         // Nama akun langsung tampil (panel muat yang menjelaskan tahapnya),
         // jadi panah Pindah Akun selalu menempel di nama yang benar.
         headerTitleView.text = if (spec.groupTurn) "Room Chat · ${spec.alias}" else "${spec.providerName} · ${spec.alias}"
+        // Kerangka memuat hanya kalau tidak ada yang tampil:
+        // halaman hangat siap = nol Memuat; halaman lama yang
+        // dipertahankan tetap yang kelihatan sampai swap atomik.
         loadingPanel.animate().cancel(); loadingPanel.alpha = 1f
-        loadingPanel.visibility = View.VISIBLE
+        loadingPanel.visibility =
+            if (hangatSiap || halamanLama != null) View.GONE else View.VISIBLE
+        if (loadingPanel.visibility == View.VISIBLE) loadingPanel.bringToFront()
         // Pop up akun sebelumnya tidak boleh ikut ke akun ini.
         ipPopup.close(instant = true)
         switcherSheet?.close(instant = true)
@@ -5149,12 +5376,13 @@ class AccountWebActivity : AppCompatActivity() {
                     "System WebView does not support MULTI_PROFILE",
                 ),
             )
+            cached?.destroy()
+            lepasHalamanLama(parkir = true)
             closingFromManager = true
             finish()
             return
         }
 
-        val cached = RecentAccountPages.take(this, spec)
         var wv: WebView? = cached
         try {
             val previousDark = cached?.tag as? Boolean
@@ -5172,6 +5400,7 @@ class AccountWebActivity : AppCompatActivity() {
                         "Android WebView profile verification failed",
                     ),
                 )
+                lepasHalamanLama(parkir = true)
                 closingFromManager = true
                 finish()
                 return
@@ -5276,8 +5505,31 @@ class AccountWebActivity : AppCompatActivity() {
                     // Halaman benar-benar sampai: anggaran pemulihan
                     // tunnel penuh lagi untuk putus yang lain nanti.
                     if (!mainLoadFailed) { tunnelRecoverCycles = 0; tunnelGiveUpShown = false }
-                    loadingPanel.visibility = View.GONE
+                    // Chat terakhir akun ini disimpan saat commit:
+                    // muatan dingin berikutnya membuka URL ini,
+                    // bukan entry akar.
+                    if (!mainLoadFailed) {
+                        RecentAccountPages.simpanUrlTerakhir(
+                            this@AccountWebActivity, spec, url)
+                    }
+                    // Swap atomik hanya sesudah commit + visual
+                    // state; navigasi di dalam akun yang sudah
+                    // tampil tidak menyembunyikan apa pun.
+                    if (view.visibility != View.VISIBLE || halamanLama != null) {
+                        jadwalTampilSesudahCommit(view, spec, gen)
+                    }
                     AccountSessionCoordinator.emitPageCommitVisible(spec, url)
+                }
+
+                override fun doUpdateVisitedHistory(
+                    view: WebView, url: String?, isReload: Boolean,
+                ) {
+                    // Chat SPA berganti tanpa commit navigasi baru;
+                    // riwayatnya tetap URL chat terakhir akun ini.
+                    if (ownsMainView(view, spec)) {
+                        RecentAccountPages.simpanUrlTerakhir(
+                            this@AccountWebActivity, spec, url)
+                    }
                 }
 
                 override fun onPageFinished(view: WebView, url: String?) {
@@ -5413,12 +5665,17 @@ class AccountWebActivity : AppCompatActivity() {
                 kunciJalur?.nilai()
                 setLoadingStage(spec, page = true)
                 if (restoredUrl == null) {
-                    created.loadUrl(spec.entryUrl)
-                    tampilkanHalamanMemuat(created, spec)
+                    // Dingin: chat terakhir akun ini bila tersimpan,
+                    // bukan entry akar. WebView tetap INVISIBLE di
+                    // belakang kerangka/halaman lama sampai commit
+                    // + visual state (jadwalTampilSesudahCommit).
+                    created.loadUrl(
+                        RecentAccountPages.urlTerakhir(this, spec) ?: spec.entryUrl)
                 } else if (previousDark != null && previousDark != AccountSessionTheme.dark) {
+                    // Tema beda: reload tetap INVISIBLE, swap
+                    // sesudah commit -- bukan reveal-dini.
                     created.onResume()
                     created.reload()
-                    tampilkanHalamanMemuat(created, spec)
                 } else {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         created.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
@@ -5430,16 +5687,17 @@ class AccountWebActivity : AppCompatActivity() {
                     created.evaluateJavascript(KEYBOARD_GUARD_SCRIPT, null)
                     created.evaluateJavascript(SESI_BROWSER_SCRIPT, null)
                     committedAuthority = Uri.parse(restoredUrl).encodedAuthority
-                    // Halaman hangat tampil seketika, tidak menunggu
+                    // Halaman hangat + tema sama tampil seketika
+                    // swap atomik, nol panel Memuat, tidak menunggu
                     // Rust menulis store lalu memanggil plugin judul.
-                    loadingPanel.visibility = View.GONE
-                    tampilkanHalamanMemuat(created, spec)
+                    tampilkanHalamanSiap(created, spec)
                     AccountSessionCoordinator.emitPageCommitVisible(spec, restoredUrl)
                 }
             }
         } catch (t: Throwable) {
             mainWebView = null
-            mainWebContainer.removeAllViews()
+            wv?.let { mainWebContainer.removeView(it) }
+            lepasHalamanLama(parkir = true)
             runCatching { wv?.destroy() }
             AccountSessionCoordinator.emitSessionFailed(
                 spec.switchSeq,
@@ -5689,27 +5947,28 @@ class AccountWebActivity : AppCompatActivity() {
         }
         val wv = mainWebView ?: return
         headerTitleView.text = AccountSessionLanguage.localizeTitle(title)
-        // QC 0.2.9: satu permukaan saja. Halaman tampil padat dan
-        // panel memuat hilang di frame yang sama; fade lama cuma
-        // meninggalkan alpha setengah kalau Owner pindah akun cepat.
-        loadingPanel.animate().cancel()
-        loadingPanel.visibility = View.GONE
-        loadingPanel.alpha = 1f
-        wv.visibility = View.VISIBLE
+        // Satu permukaan saja, swap atomik yang sama dengan jalur
+        // commit+visual: siapa pun yang sampai duluan menukar
+        // sekali, yang berikutnya tidak mengubah apa pun.
         if (spec.groupTurn) {
+            loadingPanel.animate().cancel()
+            loadingPanel.visibility = View.GONE
+            loadingPanel.alpha = 1f
+            wv.visibility = View.VISIBLE
+            lepasHalamanLama(parkir = true)
             // Room Chat foreground queue: page stays visible so the site
             // renders/streams, but touch is locked until the turn ends.
             wv.isFocusable = false
             wv.isFocusableInTouchMode = false
             mainInputEnabled = false
             headerTitleView.text = AccountSessionLanguage.localizeTitle(title)
+            perbaruiChipGulir()
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                startIdentityProbeLoop(spec)
+            }
         } else {
-            wv.isFocusable = !kunciJalurAktif()
-            wv.isFocusableInTouchMode = !kunciJalurAktif()
-            mainInputEnabled = true
+            tampilkanHalamanSiap(wv, spec)
         }
-        perbaruiChipGulir()
-        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) startIdentityProbeLoop(spec)
     }
 
     private fun stopIdentityProbeLoop() {
@@ -5959,12 +6218,25 @@ class AccountWebActivity : AppCompatActivity() {
         kunciJalur?.segarkanWadah()
     }
 
-    private fun releaseSessionViews(keepPage: Boolean = false) {
+    private fun releaseSessionViews(
+        keepPage: Boolean = false,
+        pertahankanTampil: Boolean = false,
+    ) {
+        // Halaman lama dari swap yang belum selesai tidak pernah
+        // bocor: bind berikutnya / activity hancur melepasnya
+        // (parkir kalau direct + reusable) sebelum sesi ini.
+        lepasHalamanLama(parkir = keepPage)
         val spec = currentSpec
         val view = mainWebView
-        val retain = keepPage && spec?.proxyUrl.isNullOrBlank() && (mainInputEnabled || spec?.groupTurn == true) &&
-            popupWebView == null && committedAuthority != null &&
-            view?.url?.let(Uri::parse)?.encodedAuthority == committedAuthority
+        // Syarat parkir 1.0.65 cuma RAP.isReusable (host izin +
+        // profil uuid) di luar pengecualian jalur fail-closed.
+        // Syarat lama committedAuthority/mainInputEnabled/
+        // popup==null dibuang: ketiganya membuang halaman hangat
+        // sah (baru commit, input belum dibuka, pop up auth baru
+        // ditutup) jadi dingin tanpa alasan keamanan.
+        val retain = keepPage && spec != null && view != null &&
+            spec.proxyUrl.isNullOrBlank() && spec.vpsSocksPort <= 0 &&
+            RecentAccountPages.isReusable(view, spec)
         activeSessionGeneration.incrementAndGet()
         cancelAllBlobTransfers()
         mainWebView = null
@@ -5977,13 +6249,34 @@ class AccountWebActivity : AppCompatActivity() {
         capturedIdentityHint = null
         mainInputEnabled = false
         destroyPopupWebView()
+        kanvasPetunjuk = null; sentuhMatriks = null; sentuhMenunggu = false
+        sentuhGen++; sentuhAntre.forEach { it.recycle() }; sentuhAntre.clear()
+        if (view == null) {
+            mainWebContainer.removeAllViews()
+            return
+        }
+        if (pertahankanTampil && retain && spec != null) {
+            // Swap atomik: halaman lama tetap tampil padat (input
+            // mati, sentuhan ditelan) sampai tujuan commit; ia
+            // diparkir di tampilkanHalamanSiap, bukan sekarang.
+            // Anak wadah lain dibersihkan, halaman lama tinggal.
+            for (i in mainWebContainer.childCount - 1 downTo 0) {
+                val anak = mainWebContainer.getChildAt(i)
+                if (anak !== view) mainWebContainer.removeViewAt(i)
+            }
+            view.clearFocus()
+            view.isFocusable = false
+            view.isFocusableInTouchMode = false
+            view.setOnTouchListener { _, _ -> true }
+            view.setDownloadListener(null)
+            halamanLama = view
+            halamanLamaSpec = spec
+            return
+        }
         mainWebContainer.removeAllViews()
-        if (view == null) return
         view.setDownloadListener(null)
         view.removeJavascriptInterface(ANDROID_DOWNLOAD_BRIDGE_NAME)
         view.removeJavascriptInterface("__zevuKanvasBridge")
-        kanvasPetunjuk = null; sentuhMatriks = null; sentuhMenunggu = false
-        sentuhGen++; sentuhAntre.forEach { it.recycle() }; sentuhAntre.clear()
         if (retain && spec != null) {
             view.visibility = View.INVISIBLE
             view.clearFocus()

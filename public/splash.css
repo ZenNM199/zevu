@@ -1,6 +1,5 @@
 html,body{background:#050f0e;margin:0}
-#zvsp{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;position:fixed;inset:0;z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 40%,#10201c 0,#050f0e 64%);color:#fff;pointer-events:none;contain:strict;transition:opacity .22s ease-out}
-#zvsp.zvsp-out{opacity:0}
+#zvsp{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;position:fixed;inset:0;z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 40%,#10201c 0,#050f0e 64%);color:#fff;pointer-events:none;contain:strict}
 #zvsp .zvsp-logo{position:relative;width:min(210px,58vw);aspect-ratio:1}
 #zvsp .zvsp-logo img{position:absolute;inset:0;width:100%;height:100%;opacity:0;will-change:transform,opacity;backface-visibility:hidden;transform:translate3d(0,0,0)}
 #zvsp.zvsp-play .zvsp-front{animation:zvspA .8s cubic-bezier(.22,.8,.24,1) both}
