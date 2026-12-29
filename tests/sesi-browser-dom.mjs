@@ -271,9 +271,12 @@ function varianOwner(script) {
   ok("v0: titik grip+kursor dibuang", gaya(v.grip, "display") === "none" && gaya(v.kursor, "display") === "none");
   ok("v0: tutup terdorong kanan", gaya(v.tutup, "margin-left") === "auto");
   ok("v0: baris aksi rapat kiri justify flex-start", gaya(v.barisAksi, "justify-content") === "flex-start");
-  ok("v0: pill Ambil Kontrol pas tulisan 6px 12px fit-content",
-    gaya(v.kontrol, "padding") === "6px 12px" && gaya(v.kontrol, "max-width") === "fit-content"
+  ok("v0: pill Ambil Kontrol pas tulisan 6px 10px fit-content",
+    gaya(v.kontrol, "padding") === "6px 10px" && gaya(v.kontrol, "max-width") === "fit-content"
     && gaya(v.kontrol, "flex") === "0 0 auto");
+  ok("v0: Hentikan rata kiri lebar pas isi padding kiri nol",
+    gaya(v.henti, "padding") === "6px 10px 6px 0" && gaya(v.henti, "width") === "auto"
+    && gaya(v.henti, "justify-content") === "flex-start");
   ok("v0: urutan Hentikan < Kontrol < tutup",
     Number(gaya(v.henti, "order")) < Number(gaya(v.kontrol, "order"))
     && Number(gaya(v.kontrol, "order")) < Number(gaya(v.tutup, "order")));

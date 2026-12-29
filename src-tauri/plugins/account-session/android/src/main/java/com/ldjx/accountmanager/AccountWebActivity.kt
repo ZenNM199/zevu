@@ -1935,8 +1935,8 @@ class AccountWebActivity : AppCompatActivity() {
                   try {
                     var wadahAksi = kepala || blokKontrol || blokHenti;
                     var urutan = [];
-                    if (henti) urutan.push({ b: henti, padding: '6px 10px' });
-                    if (kontrol) urutan.push({ b: kontrol, padding: '6px 12px' });
+                    if (henti) urutan.push({ b: henti, padding: '6px 10px 6px 0' });
+                    if (kontrol) urutan.push({ b: kontrol, padding: '6px 10px' });
                     lain.forEach(function (b) {
                       urutan.push({ b: b, padding: '6px 10px', lain: true });
                     });
@@ -1955,7 +1955,14 @@ class AccountWebActivity : AppCompatActivity() {
                         ['font-size', '14px'], ['line-height', '1.2'],
                         ['white-space', 'nowrap'], ['padding', item.padding],
                         ['order', String(dasarUrutan + idx)]];
-                      if (item.b === kontrol) gaya.push(['font-weight', '600'], ['width', 'auto'], ['max-width', 'fit-content']);
+                      // 1.0.70 akar QC video f84f2804: lebar tetap tombol
+                      // Muse + isi di tengah membuat Hentikan menjorok
+                      // 108px dari kiri (judul 35px) dan pill biru
+                      // 309px. Lebar pas isi + rata kiri membuang
+                      // penyebabnya, bukan cuma justify barisnya.
+                      gaya.push(['width', 'auto'], ['max-width', 'fit-content'],
+                        ['justify-content', item.b === henti ? 'flex-start' : 'center']);
+                      if (item.b === kontrol) gaya.push(['font-weight', '600'], ['font-size', '13px']);
                       if (item.lain && !kananSudah) {
                         gaya.push(['margin-left', 'auto']);
                         kananSudah = true;
@@ -1977,6 +1984,8 @@ class AccountWebActivity : AppCompatActivity() {
                           ['min-width', '0'],
                           ['order', String(bersamaBungkus
                             ? dasarUrutan : dasarUrutan + idx)],
+                          ['width', bersamaBungkus ? '100%' : 'auto'],
+                          ['max-width', bersamaBungkus ? 'none' : 'fit-content'],
                           ['flex', bersamaBungkus ? '1 1 100%' : '0 0 auto']]);
                       }
                       if (pakaiGrid && item.lain
@@ -3848,7 +3857,7 @@ class AccountWebActivity : AppCompatActivity() {
             // dobel garis karena tinggi tombol = tinggi banner. Banner
             // 36dp, tombol 28dp di tengah, celah bersih 4dp atas/bawah
             // dan 6dp kanan, satu garis tepian tiap tombol.
-            setPadding(dp(14), dp(4), dp(8), dp(4))
+            setPadding(dp(14), dp(4), dp(10), dp(4))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(36),
             ).apply { setMargins(dp(12), dp(1), dp(12), dp(1)) }
@@ -3876,10 +3885,10 @@ class AccountWebActivity : AppCompatActivity() {
         // "Mengecek…" tidak menggeser apa pun.
         routeCheckIpBtn = Button(this).apply {
             text = "Cek IP"
-            textSize = 12.5f
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 12.5f)
             isAllCaps = false
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-            setPadding(dp(12), 0, dp(12), 0)
+            setPadding(dp(10), 0, dp(10), 0)
             maxLines = 1
             minWidth = 0; minimumWidth = dp(64); minHeight = 0; minimumHeight = 0
             stateListAnimator = null
@@ -3890,10 +3899,10 @@ class AccountWebActivity : AppCompatActivity() {
         // zona waktu runtime halaman akun ini sendiri, tanpa keluar.
         routeCheckTzBtn = Button(this).apply {
             text = "Cek Zona"
-            textSize = 12.5f
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 12.5f)
             isAllCaps = false
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-            setPadding(dp(12), 0, dp(12), 0)
+            setPadding(dp(10), 0, dp(10), 0)
             maxLines = 1
             minWidth = 0; minimumWidth = dp(72); minHeight = 0; minimumHeight = 0
             stateListAnimator = null

@@ -162,9 +162,9 @@ jobs:
 
           Saya bereskan hasil QC saya sendiri, akarnya dibuang bukan ditimpa:
 
-          - Pill Cek IP dan Cek Zona sekarang full masuk layar, tidak kepotong tepi kanan, di semua akun, mode, jalur, dan zoom 70 sampai 150 persen.
-          - Baris tombol browser rapat ke kiri, ruang kosong di kiri Hentikan dibuang.
-          - Tombolnya sekarang Ambil Kontrol, pasangannya tetap Serahkan Kembali. Pill birunya dirapikan pas tulisan, tidak terlalu lebar lagi.
+          - Pill Cek IP dan Cek Zona full masuk layar dengan napas kanan lega, tidak mepet tepi, di semua akun, mode, jalur, dan zoom 70 sampai 150 persen.
+          - Hentikan sekarang rata kiri sejajar judul Sesi Browser, ruang kosong di kirinya dibuang akarnya.
+          - Pill biru Ambil Kontrol lebih ramping pas tulisan, pasangannya tetap Serahkan Kembali.
           - Yang sudah normal dan bagus tidak diubah: kepala browser rapat, animasi awalan AI Space, masuk Room Chat, grup Account seketika, WireGuard, SOCKS5, HTTP, SSH, VPS, mention Bella 1 dan Bella 2, foto Room Chat, dan kirim pesan seketika tetap jalan.
 
           Paket \`id.zevu.app\`, update langsung menimpa versi sebelumnya, akun dan data tetap.
