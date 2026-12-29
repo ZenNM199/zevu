@@ -162,10 +162,10 @@ jobs:
 
           Saya bereskan hasil QC saya sendiri, akarnya dibuang bukan ditimpa:
 
-          - Efek tertekan kartu akun tidak nempel lagi sesudah kembali, semua akun.
-          - Ketuk grup Account langsung muncul seketika, semua grup termasuk Room Chat, tetap mulus sampai 100 akun lebih.
-          - Kepala pratinjau browser rapat presisi, ruang kosong dibuang jadi halaman web naik lebih tinggi. Tombolnya Ambil Alih dan Serahkan Kembali.
-          - Yang sudah normal dan bagus tidak diubah: animasi awalan AI Space, masuk Room Chat, WireGuard, SOCKS5, HTTP, SSH, VPS, Cek IP, mention Bella 1 dan Bella 2, foto Room Chat, dan kirim pesan seketika tetap jalan.
+          - Pill Cek IP dan Cek Zona sekarang full masuk layar, tidak kepotong tepi kanan, di semua akun, mode, jalur, dan zoom 70 sampai 150 persen.
+          - Baris tombol browser rapat ke kiri, ruang kosong di kiri Hentikan dibuang.
+          - Tombolnya sekarang Ambil Kontrol, pasangannya tetap Serahkan Kembali. Pill birunya dirapikan pas tulisan, tidak terlalu lebar lagi.
+          - Yang sudah normal dan bagus tidak diubah: kepala browser rapat, animasi awalan AI Space, masuk Room Chat, grup Account seketika, WireGuard, SOCKS5, HTTP, SSH, VPS, mention Bella 1 dan Bella 2, foto Room Chat, dan kirim pesan seketika tetap jalan.
 
           Paket \`id.zevu.app\`, update langsung menimpa versi sebelumnya, akun dan data tetap.
 

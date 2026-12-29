@@ -86,7 +86,7 @@ ok("contain layout style baris", css.includes("contain:layout style"));
 ok("content-visibility baris TIDAK dihidupkan lagi", css.includes(".account-row,.wx-mob-chat-row{content-visibility:visible"));
 
 // --- regresi normal sekitar ---
-ok("versi 1.0.68 package", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.68"'));
+ok("versi 1.0.69 package", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.69"'));
 ok("kredit hanya Nosrath tanpa diarahkan", main.includes("Zevu dibuat oleh Nosrath.") && !main.includes("dibuat dan diarahkan") && !main.includes("Supreme Strategist") && !main.includes("Nosrath Owns"));
 ok("teks Cina nol di edit baru", !/[\u4e00-\u9fff]/.test(main.slice(main.indexOf("QC Owner 28 Des 2026"), main.indexOf("QC Owner 28 Des 2026") + 400)));
 
@@ -96,7 +96,7 @@ ok("ketuk fast respon: drawer DOM toggle + feedback pointerdown", main.includes(
 ok("lampiran + buka tanpa stagger delay, tutup instan, animasi buka tetap", !css.includes("transition-delay:90ms") && css.includes(".zevu-fab-wrap:not(.open) .zevu-fab-item{transition:none}") && css.includes("zevu-menu-in"));
 
 // --- 1.0.63 fast respon beneran: chip Mode/Anggota + panel overlay ---
-ok("versi 1.0.68", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.68"'));
+ok("versi 1.0.69", readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"1.0.69"'));
 const bindAt = main.indexOf("function bindEvents(");
 const chipHandlers = main.slice(bindAt, main.indexOf("const appendComposerFiles", bindAt));
 ok("chip anggota/auto/kategori/semua TANPA render penuh", !chipHandlers.slice(chipHandlers.indexOf('data-group-target="all"')).includes("rerenderPreservingScroll") && (chipHandlers.match(/zvPatchTargetChipsDom/g) || []).length >= 4);
@@ -422,9 +422,11 @@ ok("pressed bersih semua sisa DOM", main.includes('querySelectorAll<HTMLElement>
 ok("active baris dibuang", !css.includes('.account-row:active{transform'));
 ok("grup badan selalu DOM hidden", main.includes('zv-acc-hidden') && css.includes('.qq-section-body.zv-acc-hidden'));
 ok("grup ketuk tanpa render penuh", main.includes('body.classList.remove("zv-acc-hidden")'));
-ok("browser Ambil Alih Serahkan Kembali", kt66.includes('Ambil Alih') && kt66.includes('Serahkan Kembali'));
+ok("browser Ambil Kontrol Serahkan Kembali", kt66.includes("'Ambil Kontrol'") && kt66.includes('Serahkan Kembali'));
 ok("browser space atas/tengah nol + titik grip dibuang", kt66.includes("rapikanBaris(kepala, '0 12px 0')") && kt66.includes('7b) Titik kecil grip/kursor'));
-console.log("ANGKA 1.0.68 header space atas+tengah dibuang, grip/kursor display none; grup 100+ akun ketuk = balik kelas saja, nol render penuh");
+ok("pill Cek IP/Zona full wrap-content + banner wrap", kt66.includes("WRAP_CONTENT, dp(28)") && css.includes(".zv-route-banner{display:flex;align-items:center;gap:9px;flex:none;min-width:0;flex-wrap:wrap;"));
+ok("baris Hentikan rapat kiri + pill biru pas tulisan", kt66.includes("['justify-content', 'flex-start']") && kt66.includes("padding: '6px 12px'") && kt66.includes("'max-width', 'fit-content'"));
+console.log("ANGKA 1.0.69 pill full, Hentikan rapat kiri, Ambil Kontrol pill pas; 1.0.68 header space atas+tengah dibuang, grip/kursor display none; grup 100+ akun ketuk = balik kelas saja, nol render penuh");
 
 console.log(`\nHASIL ${pass} dari ${pass + fail} lolos`);
 process.exit(fail ? 1 : 0);

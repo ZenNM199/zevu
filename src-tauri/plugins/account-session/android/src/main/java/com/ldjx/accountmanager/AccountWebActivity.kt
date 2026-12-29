@@ -1413,17 +1413,17 @@ class AccountWebActivity : AppCompatActivity() {
                   ['aria-label', 'title'].forEach(function (nama) {
                     var v = el.getAttribute && el.getAttribute(nama);
                     if (!v) return;
-                    var baru = v.replace(/Kontrol\s+browser/i, 'Ambil Alih')
+                    var baru = v.replace(/Kontrol\s+browser/i, 'Ambil Kontrol')
                       .replace(/Control\s+browser/i, 'Take Control')
-                      .replace(/^Kontrol$/i, 'Ambil Alih')
+                      .replace(/^Kontrol$/i, 'Ambil Kontrol').replace(/^Ambil\s+Alih$/i, 'Ambil Kontrol')
                       .replace(/^Control$/i, 'Take Control');
                     if (baru !== v) el.setAttribute(nama, baru);
                   });
                   var simpul = simpulTeks(el);
                   var kena = false;
                   simpul.forEach(function (n) {
-                    if (/Kontrol\s+browser/i.test(n.nodeValue)) {
-                      n.nodeValue = n.nodeValue.replace(/Kontrol\s+browser/i, 'Ambil Alih').replace(/^\s*Kontrol\s*$/i, 'Ambil Alih');
+                    if (/Kontrol\s+browser/i.test(n.nodeValue) || /^\s*Ambil\s+Alih\s*$/i.test(n.nodeValue)) {
+                      n.nodeValue = n.nodeValue.replace(/Kontrol\s+browser/i, 'Ambil Kontrol').replace(/^\s*(Kontrol|Ambil\s+Alih)\s*$/i, 'Ambil Kontrol');
                       kena = true;
                     } else if (/Control\s+browser/i.test(n.nodeValue)) {
                       n.nodeValue = n.nodeValue.replace(/Control\s+browser/i, 'Take Control').replace(/^\s*Control\s*$/i, 'Take Control');
@@ -1437,7 +1437,7 @@ class AccountWebActivity : AppCompatActivity() {
                   var gabungan = simpul.map(function (n) { return n.nodeValue; }).join('');
                   var cocok = gabungan.match(/(Kontrol|Control)\s+browser/i);
                   if (!cocok) return;
-                  var ganti = /control/i.test(cocok[1]) ? 'Take Control' : 'Ambil Alih';
+                  var ganti = /control/i.test(cocok[1]) ? 'Take Control' : 'Ambil Kontrol';
                   var mulai = cocok.index, selesai = mulai + cocok[0].length;
                   var posisi = 0;
                   simpul.forEach(function (n) {
@@ -1517,7 +1517,7 @@ class AccountWebActivity : AppCompatActivity() {
                       else if (/(^|[^A-Za-z])(Hentikan|Stop)([^A-Za-z]|$)/i.test(s)
                           && skorH === null) skorH = 2;
                       if (/(Kontrol|Control)\s+browser/i.test(s)) skorK = 0;
-                      else if (/^(Ambil Alih|Serahkan Kembali|Take Control|Release Control|Kontrol|Control)$/i.test(s) && skorK === null) skorK = 1;
+                      else if (/^(Ambil Kontrol|Ambil Alih|Serahkan Kembali|Take Control|Release Control|Kontrol|Control)$/i.test(s) && skorK === null) skorK = 1;
                     });
                     if (skorH !== null) calonH.push({ el: el, skor: skorH });
                     if (skorK !== null) calonK.push({ el: el, skor: skorK });
@@ -1584,7 +1584,8 @@ class AccountWebActivity : AppCompatActivity() {
                 }
                 function rapikanBaris(el, padding) {
                   pasang(el, [['display', 'flex'], ['flex-wrap', 'wrap'],
-                    ['align-items', 'center'], ['column-gap', '8px'],
+                    ['align-items', 'center'], ['justify-content', 'flex-start'],
+                    ['column-gap', '8px'],
                     ['row-gap', '2px'], ['flex', '0 0 auto'], ['width', '100%'],
                     ['min-width', '0'], ['min-height', '0'], ['margin', '0'],
                     ['padding', padding], ['box-sizing', 'border-box']]);
@@ -1935,7 +1936,7 @@ class AccountWebActivity : AppCompatActivity() {
                     var wadahAksi = kepala || blokKontrol || blokHenti;
                     var urutan = [];
                     if (henti) urutan.push({ b: henti, padding: '6px 10px' });
-                    if (kontrol) urutan.push({ b: kontrol, padding: '6px 16px' });
+                    if (kontrol) urutan.push({ b: kontrol, padding: '6px 12px' });
                     lain.forEach(function (b) {
                       urutan.push({ b: b, padding: '6px 10px', lain: true });
                     });
@@ -1954,7 +1955,7 @@ class AccountWebActivity : AppCompatActivity() {
                         ['font-size', '14px'], ['line-height', '1.2'],
                         ['white-space', 'nowrap'], ['padding', item.padding],
                         ['order', String(dasarUrutan + idx)]];
-                      if (item.b === kontrol) gaya.push(['font-weight', '600']);
+                      if (item.b === kontrol) gaya.push(['font-weight', '600'], ['width', 'auto'], ['max-width', 'fit-content']);
                       if (item.lain && !kananSudah) {
                         gaya.push(['margin-left', 'auto']);
                         kananSudah = true;
@@ -1970,13 +1971,13 @@ class AccountWebActivity : AppCompatActivity() {
                           return x === bungkus;
                         }).length > 1;
                         pasang(bungkus, [['display', 'flex'],
-                          ['align-items', 'center'], ['gap', '8px'],
+                          ['align-items', 'center'], ['justify-content', 'flex-start'],
+                          ['gap', '8px'],
                           ['margin', '0'], ['padding', '0'],
                           ['min-width', '0'],
                           ['order', String(bersamaBungkus
                             ? dasarUrutan : dasarUrutan + idx)],
-                          ['flex', bersamaBungkus ? '1 1 100%'
-                            : (item.b === kontrol ? '1 1 auto' : '0 0 auto')]]);
+                          ['flex', bersamaBungkus ? '1 1 100%' : '0 0 auto']]);
                       }
                       if (pakaiGrid && item.lain
                           && item.b.parentElement === kartu) {
@@ -3847,7 +3848,7 @@ class AccountWebActivity : AppCompatActivity() {
             // dobel garis karena tinggi tombol = tinggi banner. Banner
             // 36dp, tombol 28dp di tengah, celah bersih 4dp atas/bawah
             // dan 6dp kanan, satu garis tepian tiap tombol.
-            setPadding(dp(14), dp(4), dp(6), dp(4))
+            setPadding(dp(14), dp(4), dp(8), dp(4))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(36),
             ).apply { setMargins(dp(12), dp(1), dp(12), dp(1)) }
@@ -3867,6 +3868,7 @@ class AccountWebActivity : AppCompatActivity() {
             // warna dan titiknya. Detail lengkapnya di pop up Cek IP.
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
+            minWidth = 0
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         // Tombol Cek IP (0.1.6): membuktikan IP keluar akun ini SAAT ITU
@@ -3877,10 +3879,11 @@ class AccountWebActivity : AppCompatActivity() {
             textSize = 12.5f
             isAllCaps = false
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-            setPadding(0, 0, 0, 0)
-            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+            setPadding(dp(12), 0, dp(12), 0)
+            maxLines = 1
+            minWidth = 0; minimumWidth = dp(64); minHeight = 0; minimumHeight = 0
             stateListAnimator = null
-            layoutParams = LinearLayout.LayoutParams(dp(72), dp(28)).apply { marginStart = dp(6) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28)).apply { marginStart = dp(6) }
             setOnClickListener { runRouteIpCheck() }
         }
         // Tombol Cek Zona (Hermes 23 Des 2026) sejajar Cek IP: membaca
@@ -3890,10 +3893,11 @@ class AccountWebActivity : AppCompatActivity() {
             textSize = 12.5f
             isAllCaps = false
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-            setPadding(0, 0, 0, 0)
-            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+            setPadding(dp(12), 0, dp(12), 0)
+            maxLines = 1
+            minWidth = 0; minimumWidth = dp(72); minHeight = 0; minimumHeight = 0
             stateListAnimator = null
-            layoutParams = LinearLayout.LayoutParams(dp(80), dp(28)).apply { marginStart = dp(6) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28)).apply { marginStart = dp(6) }
             setOnClickListener { runRouteTimezoneCheck() }
         }
         routeBar.addView(routeShield); routeBar.addView(routeDot); routeBar.addView(routeText)

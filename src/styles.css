@@ -15081,18 +15081,18 @@ html.zv-tinggi-jalan .qq-section.zv-tinggi-anim{background:var(--surface,#fff)}
 .zv-route-hint.zv-route-held .zv-dot{margin-top:6px}
 .zv-btn.danger{background:linear-gradient(135deg,#ef4444,#dc2626);color:#fff;
   border-color:transparent;font-weight:800}
-.zv-route-banner{display:flex;align-items:center;gap:9px;flex:none;min-width:0;
+.zv-route-banner{display:flex;align-items:center;gap:9px;flex:none;min-width:0;flex-wrap:wrap;
   margin:6px 12px 2px;padding:7px 8px 7px 13px;border-radius:16px;
   border:1px solid var(--zv-line);background:var(--zv-soft);
   font-family:"Plus Jakarta Sans","Roboto",system-ui,sans-serif}
 .zv-route-banner.down{border-color:rgba(239,68,68,.42);background:rgba(239,68,68,.09)}
-.zv-route-banner-txt{display:flex;flex-direction:column;flex:1;min-width:0;line-height:1.35}
+.zv-route-banner-txt{display:flex;flex-direction:column;flex:1 1 120px;min-width:0;line-height:1.35}
 .zv-route-banner-txt b{font-size:13px;font-weight:800;letter-spacing:-.01em;
   color:var(--text-main);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .zv-route-banner-txt small{font-size:11px;font-weight:600;color:var(--text-sub);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .zv-route-banner .zv-tag{flex:none}
-.zv-route-banner-btn{flex:none;min-height:38px;padding:4px 13px;border-radius:12px;
+.zv-route-banner-btn{flex:none;min-height:38px;padding:4px 13px;white-space:nowrap;border-radius:12px;
   border:1px solid var(--zv-line);background:var(--surface);color:var(--text-main);
   font:inherit;font-size:12.5px;font-weight:750;line-height:1.35;cursor:pointer;
   touch-action:manipulation;-webkit-tap-highlight-color:transparent}
