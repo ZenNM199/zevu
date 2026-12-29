@@ -248,23 +248,27 @@ function varianOwner(script) {
     [henti, kontrol, tutup, panah]);
   const kepala = el("header", R(390, 120, 40), [blokJudul, barisAksi]);
   const { wadah, letterbox, canvas, input } = kanvasBlok();
+  const grip = el("div", { ...R(16, 16, 262), attrs: { class: "drag-grip" } });
+  const kursor = el("div", { ...R(12, 12, 420), attrs: { class: "remote-cursor" } });
+  letterbox.tambah(grip); letterbox.tambah(kursor);
   const kartu = el("section", { ...R(390, 760, 40), style: "margin: 0 8px;" },
     [kepala, tabBar(), wadah]);
   const document = buatDokumen([el("div", R(390, 800, 0), [kartu])]);
   const sebelum = hitungSimpul(document.documentElement);
   jalankan(script, document);
-  return { henti, kontrol, tutup, panah, judul, status, blokJudul, barisAksi,
+  return { henti, kontrol, tutup, panah, judul, status, blokJudul, barisAksi, grip, kursor,
     kepala, kartu, wadah, letterbox, canvas, input, sebelum, document };
 }
 {
   const v = varianOwner(scriptBaru);
   periksaUmum("v0 video Owner", v);
   ok("v0: judul Title Case Sesi Browser", v.judul.textContent === "Sesi Browser");
-  ok("v0: blok judul rapat (luar 8/12/2, dalam nol)",
-    gaya(v.kepala, "padding") === "4px 12px 0"
+  ok("v0: blok judul rapat nol space atas/tengah",
+    gaya(v.kepala, "padding") === "0 12px 0"
     && gaya(v.blokJudul, "padding") === "0"
     && gaya(v.blokJudul, "margin") === "0");
-  ok("v0: baris aksi rapat", gaya(v.barisAksi, "padding") === "2px 12px 4px");
+  ok("v0: baris aksi rapat", gaya(v.barisAksi, "padding") === "0 12px 2px");
+  ok("v0: titik grip+kursor dibuang", gaya(v.grip, "display") === "none" && gaya(v.kursor, "display") === "none");
   ok("v0: tutup terdorong kanan", gaya(v.tutup, "margin-left") === "auto");
   ok("v0: urutan Hentikan < Kontrol < tutup",
     Number(gaya(v.henti, "order")) < Number(gaya(v.kontrol, "order"))
@@ -324,7 +328,7 @@ function varianKartuUtuh(script) {
     canvas, input, sebelum, document });
   ok("v2: kepala flex wrap rapat", gaya(kepala, "display") === "flex"
     && gaya(kepala, "flex-wrap") === "wrap"
-    && gaya(kepala, "padding") === "4px 12px 2px");
+    && gaya(kepala, "padding") === "0 12px 0");
   ok("v2: blok judul baris 1 penuh", gaya(blokJudul, "order") === "1"
     && gaya(blokJudul, "flex") === "1 1 100%");
   ok("v2: pembungkus tombol baris 2",
@@ -364,9 +368,9 @@ for (const [nama, isiKontrol] of [
     periksaUmum(nama, { kontrol, kartu, wadah, letterbox, canvas, input,
       sebelum, document });
   }
-  ok(`${nama}: header rapat`, gaya(kepala, "padding") === "4px 12px 0"
+  ok(`${nama}: header rapat`, gaya(kepala, "padding") === "0 12px 0"
     && gaya(blokJudul, "padding") === "0"
-    && gaya(barisAksi, "padding") === "2px 12px 4px");
+    && gaya(barisAksi, "padding") === "0 12px 2px");
 }
 
 // Varian 4: status tanpa judul pola lama (judul = nama situs,
@@ -388,7 +392,7 @@ for (const [nama, isiKontrol] of [
   periksaUmum("v4 status tanpa judul lama", { kontrol, kartu, wadah,
     letterbox, canvas, input, sebelum, document });
   ok("v4: status dikenali & dirapatkan", gaya(status, "font-size") === "13px");
-  ok("v4: baris aksi rapat", gaya(barisAksi, "padding") === "2px 12px 4px");
+  ok("v4: baris aksi rapat", gaya(barisAksi, "padding") === "0 12px 2px");
   ok("v4: tutup kanan", gaya(tutup, "margin-left") === "auto");
 }
 

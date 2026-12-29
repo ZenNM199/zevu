@@ -1585,7 +1585,7 @@ class AccountWebActivity : AppCompatActivity() {
                 function rapikanBaris(el, padding) {
                   pasang(el, [['display', 'flex'], ['flex-wrap', 'wrap'],
                     ['align-items', 'center'], ['column-gap', '8px'],
-                    ['row-gap', '6px'], ['flex', '0 0 auto'], ['width', '100%'],
+                    ['row-gap', '2px'], ['flex', '0 0 auto'], ['width', '100%'],
                     ['min-width', '0'], ['min-height', '0'], ['margin', '0'],
                     ['padding', padding], ['box-sizing', 'border-box']]);
                 }
@@ -1825,14 +1825,14 @@ class AccountWebActivity : AppCompatActivity() {
                   // 5) Header dua baris: judul + status, lalu tombol.
                   try {
                     if (judul) {
-                      pasang(judul, [['font-size', '16px'], ['line-height', '1.25'],
+                      pasang(judul, [['font-size', '16px'], ['line-height', '1.15'],
                         ['font-weight', '600'], ['margin', '0'], ['padding', '0'],
                         ['min-width', '0']]);
                       gantiTeks(judul, /Sesi browser/i, 'Sesi Browser');
                       gantiTeks(judul, /Browser session/i, 'Browser Session');
                     }
                     if (status) {
-                      pasang(status, [['font-size', '13px'], ['line-height', '1.3'],
+                      pasang(status, [['font-size', '13px'], ['line-height', '1.15'],
                         ['margin', '0'], ['padding', '0'], ['min-width', '0'],
                         ['white-space', 'nowrap'], ['overflow', 'hidden'],
                         ['text-overflow', 'ellipsis']]);
@@ -1845,7 +1845,7 @@ class AccountWebActivity : AppCompatActivity() {
                     if (kepala && (kepalaIsiJudul || kepalaIsiStatus
                         || (!blokJudul && !blokStatus))) {
                       // Satu kepala: urutan flex yang membuat dua baris.
-                      rapikanBaris(kepala, '4px 12px 2px');
+                      rapikanBaris(kepala, '0 12px 0');
                       pasang(kepala, [['order', '1']]);
                       if (pakaiGrid) pasang(kepala,
                         [['grid-row', '1'], ['grid-column', '1 / -1']]);
@@ -1874,7 +1874,7 @@ class AccountWebActivity : AppCompatActivity() {
                     } else {
                       // Blok judul/status terpisah dari baris tombol.
                       if (blokJudul && blokJudul !== kartu) {
-                        rapikanBaris(blokJudul, '4px 12px 0');
+                        rapikanBaris(blokJudul, '0 12px 0');
                         pasang(blokJudul, [['order', '1'],
                           ['align-items', 'baseline']]);
                         if (pakaiGrid) pasang(blokJudul, [['grid-row', '1'],
@@ -1887,27 +1887,27 @@ class AccountWebActivity : AppCompatActivity() {
                       }
                       if (blokStatus && blokStatus !== blokJudul
                           && blokStatus !== kartu) {
-                        rapikanBaris(blokStatus, judul ? '0 12px 0' : '4px 12px 0');
+                        rapikanBaris(blokStatus, '0 12px 0');
                         pasang(blokStatus, [['order', '2']]);
                         if (pakaiGrid) pasang(blokStatus,
                           [['grid-row', '1'], ['grid-column', '3 / -1']]);
                         rantaiDalam(blokStatus, status, judul);
                       }
                       if (kepala) {
-                        rapikanBaris(kepala, '2px 12px 4px');
+                        rapikanBaris(kepala, '0 12px 2px');
                         pasang(kepala, [['order', '3']]);
                       } else {
                         // Tombol beda blok: tiap blok baris rapat;
                         // di grid keduanya sebaris (baris 2).
                         if (blokHenti && blokHenti !== kartu) {
-                          rapikanBaris(blokHenti, '2px 4px 4px 12px');
+                          rapikanBaris(blokHenti, '0 4px 2px 12px');
                           pasang(blokHenti, [['order', '3'], ['width', 'auto']]);
                           if (pakaiGrid) pasang(blokHenti,
                             [['grid-row', '2'], ['grid-column', '1']]);
                         }
                         if (blokKontrol && blokKontrol !== kartu
                             && blokKontrol !== blokHenti) {
-                          rapikanBaris(blokKontrol, '2px 12px 4px 4px');
+                          rapikanBaris(blokKontrol, '0 12px 2px 4px');
                           pasang(blokKontrol, [['order', '3'],
                             ['width', pakaiGrid ? '100%' : 'auto']]);
                           if (pakaiGrid) pasang(blokKontrol,
@@ -2022,6 +2022,42 @@ class AccountWebActivity : AppCompatActivity() {
                       if (pakaiGrid) pasang(rantaiTop,
                         [['grid-row', '4'], ['grid-column', '1 / -1'],
                          ['height', '100%']]);
+                    }
+                  } catch (e) {}
+                  // 7b) Titik kecil grip/kursor (QC 1.0.67 video
+                  // e4647e93): pegangan seret 2x2 titik putih di
+                  // tengah pembatas hitam + titik kursor hitam di
+                  // halaman. Akarnya elemen overlay mungil tanpa
+                  // teks (grip/handle/cursor/resize, latar
+                  // radial-gradient titik, atau svg 4 lingkaran)
+                  // yang melayang di atas permukaan remote.
+                  // Elemen itu dibuang tampilannya (display none,
+                  // dipulihkan persis saat kartu hilang), bukan
+                  // ditimpa warna. Ikon/tombol berteks dan elemen
+                  // besar tidak disentuh.
+                  try {
+                    var calonTitik = kartu.querySelectorAll('div,span,button,svg,i');
+                    for (var ti = 0; ti < calonTitik.length; ti++) {
+                      var tel = calonTitik[ti];
+                      if (tel === henti || tel === kontrol) continue;
+                      if (teks(tel)) continue;
+                      var kt = kotak(tel);
+                      if (kt.width < 4 || kt.height < 4
+                          || kt.width > 34 || kt.height > 34) continue;
+                      var namaT = ((tel.className && tel.className.baseVal !== undefined
+                          ? tel.className.baseVal : tel.className) || '')
+                        + ' ' + (tel.getAttribute('class') || '') + ' ' + (tel.id || '') + ' '
+                        + (tel.getAttribute('aria-label') || '') + ' '
+                        + (tel.getAttribute('title') || '');
+                      var latarT = '';
+                      try { latarT = getComputedStyle(tel).backgroundImage || ''; } catch (e) {}
+                      var lingkaran = tel.querySelectorAll
+                        ? tel.querySelectorAll('circle').length : 0;
+                      var grip = /drag|grip|handle|cursor|resize|seret|pegangan/i.test(namaT)
+                        || /radial-gradient/i.test(latarT)
+                        || lingkaran === 4;
+                      if (!grip) continue;
+                      pasang(tel, [['display', 'none']]);
                     }
                   } catch (e) {}
                   // 8) Bar tab ringkas + spacer kosong dibuang tingginya.
